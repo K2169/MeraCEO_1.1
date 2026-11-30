@@ -123,6 +123,7 @@ function ExplainerClip({
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           nativeControls={false}
+          surfaceType="textureView"
           accessible
           accessibilityLabel={description}
         />

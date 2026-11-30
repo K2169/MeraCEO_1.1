@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/components/use-theme';
@@ -35,6 +35,17 @@ export function DashboardVideo({ pausePlayback = false }: { pausePlayback?: bool
     }, [paused, pausePlayback, player]),
   );
 
+  // Keep the hero in sync when an explainer clip starts or stops. The focus
+  // effect handles route and app lifecycle; this effect handles sibling player
+  // state changes while the dashboard remains focused.
+  useEffect(() => {
+    if (pausePlayback || paused || AppState.currentState !== 'active') {
+      player.pause();
+      return;
+    }
+    player.play();
+  }, [pausePlayback, paused, player]);
+
   function toggleSound() {
     // Expo Video exposes mute as an imperative player property.
     // eslint-disable-next-line react-hooks/immutability
@@ -43,6 +54,7 @@ export function DashboardVideo({ pausePlayback = false }: { pausePlayback?: bool
   }
 
   function togglePlayback() {
+    if (pausePlayback) return;
     if (paused) player.play();
     else player.pause();
     setPaused((current) => !current);
