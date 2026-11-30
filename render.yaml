@@ -6,7 +6,7 @@ services:
     region: singapore
     autoDeployTrigger: "commit"
     buildCommand: corepack enable && pnpm install --filter @meraceo/api... --frozen-lockfile --prod=false
-    startCommand: pnpm --filter @meraceo/api start:render
+    startCommand: cd apps/api && node --import tsx src/server.ts
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
