@@ -36,11 +36,15 @@ export default function ProfessionalHome() {
   const [feedFailed, setFeedFailed] = useState(false);
   const [feedReload, setFeedReload] = useState(0);
   const [items, setItems] = useState<Opportunity[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [timelines, setTimelines] = useState<string[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
   const q = useDebounced(query.trim());
 
   // Reload the feed each time this tab comes into view.
-  useFocusEffect(useCallback(() => setReload((n) => n + 1), []));
+  useFocusEffect(useCallback(() => { setReload((n) => n + 1); shortlist.refresh(); }, [shortlist.refresh]));
 
   // Search again whenever the words or a filter changes.
   useEffect(() => {
@@ -48,19 +52,29 @@ export default function ProfessionalHome() {
     let stale = false;
     setFeedFailed(false);
     setItems(null);
+    setNextCursor(null);
+    const params = { q, expertise, industry: filters.industry, fee: filters.fee, format: filters.format, timeline: timeline === 'all' ? null : timeline, shortlisted: onlyShortlisted ? 'true' as const : null, sort, cursor: 0, limit: 20 };
     api
-      .getOpportunities(token, { q, expertise, industry: filters.industry })
-      .then((r) => !stale && setItems(r.opportunities))
+      .getOpportunities(token, params)
+      .then((r) => { if (!stale) { setItems(r.opportunities); setTotal(r.total); setNextCursor(r.nextCursor); setTimelines(r.timelines); } })
       .catch(() => !stale && setFeedFailed(true));
     return () => {
       stale = true;
     };
-  }, [token, q, expertise, filters.industry, reload, feedReload]);
+  }, [token, q, expertise, filters.industry, filters.fee, filters.format, timeline, onlyShortlisted, sort, reload, feedReload, shortlist.ready]);
+
+  async function loadMore() {
+    if (!token || !nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await api.getOpportunities(token, { q, expertise, industry: filters.industry, fee: filters.fee, format: filters.format, timeline: timeline === 'all' ? null : timeline, shortlisted: onlyShortlisted ? 'true' : null, sort, cursor: nextCursor, limit: 20 });
+      setItems((current) => [...(current ?? []), ...r.opportunities]); setTotal(r.total); setNextCursor(r.nextCursor);
+    } catch { setFeedFailed(true); }
+    finally { setLoadingMore(false); }
+  }
 
   const filterCount = activeFilterCount(filters);
-  const timelines = [...new Set((items ?? []).map((item) => item.timeline).filter((value): value is string => !!value))].sort();
-  const shown = (items ?? []).filter((item) => (!onlyShortlisted || shortlist.ids.includes(item.id)) && (!filters.fee || item.budgetBand === filters.fee) && (!filters.format || item.format === filters.format) && (timeline === 'all' || item.timeline === timeline))
-    .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title) : b.score - a.score);
+  const shown = items ?? [];
 
 
   return (
@@ -86,7 +100,7 @@ export default function ProfessionalHome() {
 
       <View style={{ gap: space.md }}>
         <FilterPills pills={[{ value: 'all', label: t('opp.all') }, { value: 'shortlisted', label: t('opp.shortlisted') }]} selected={onlyShortlisted ? 'shortlisted' : 'all'} onSelect={(value) => setOnlyShortlisted(value === 'shortlisted')} />
-        <Text style={[type.caption, { color: colors.muted }]}>{t('opp.shortlistDevice')}</Text>
+        <Text style={[type.caption, { color: colors.muted }]}>{t('opp.shortlistAccount')}</Text>
         {shortlist.failed ? <Button label={t('common.retry')} onPress={shortlist.retry} /> : null}
         <SelectField label={t('opp.sort')} placeholder={t('common.select')} value={sort} options={[{ value: 'relevance', label: t('opp.sortRelevance') }, { value: 'title', label: t('opp.sortTitle') }]} onChange={setSort} />
         <SelectField label={t('opp.timeline')} placeholder={t('common.select')} value={timeline} options={[{ value: 'all', label: t('opp.allTimelines') }, ...timelines.map((value) => ({ value, label: value }))]} onChange={setTimeline} />
@@ -95,10 +109,11 @@ export default function ProfessionalHome() {
 
       {onlyShortlisted && !shortlist.ready ? <ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} /> : items && shown.length > 0 ? (
         <View style={{ gap: space.md }}>
-          <Text style={[type.caption, { color: colors.muted }]}>{shown.length === 1 ? t('opp.countOne') : t('opp.count', { count: shown.length })}</Text>
+          <Text style={[type.caption, { color: colors.muted }]}>{t('opp.count', { count: total })}</Text>
           {shown.map((item) => (
             <View key={item.id} style={{ gap: space.sm }}><OpportunityCard item={item} /><OpportunityShortlistButton id={item.id} /></View>
           ))}
+          {nextCursor ? <Button label={loadingMore ? t('common.loading') : t('opp.loadMore')} disabled={loadingMore} onPress={loadMore} /> : null}
         </View>
       ) : items ? (
         <EmptyState icon="search-outline" title={t('opp.emptyTitle')} body={t('opp.emptyBody')} />

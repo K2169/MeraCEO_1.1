@@ -9,6 +9,7 @@ import { InMemoryConsentRepository } from '../src/consent/repository.js';
 import { InMemoryProfileRepository } from '../src/profiles/repository.js';
 import { InMemoryNotificationRepository } from '../src/notifications/repository.js';
 import { InMemorySavedRepository } from '../src/saved/repository.js';
+import { InMemoryOpportunityShortlistRepository } from '../src/opportunity-shortlist/repository.js';
 import { InMemoryRequestRepository } from '../src/requests/repository.js';
 import { InMemoryGrievanceRepository } from '../src/grievances/repository.js';
 import { InMemoryMessageRepository } from '../src/messages/repository.js';
@@ -70,6 +71,7 @@ function makeApp(options: { demoLoginsEnabled?: boolean } = {}) {
   const messages = new InMemoryMessageRepository();
   const notifications = new InMemoryNotificationRepository();
   const saved = new InMemorySavedRepository();
+  const opportunityShortlist = new InMemoryOpportunityShortlistRepository();
   const app = buildApp(
     {
       grievances: new InMemoryGrievanceRepository(),
@@ -80,6 +82,7 @@ function makeApp(options: { demoLoginsEnabled?: boolean } = {}) {
       profiles,
       needs,
       requests,
+      opportunityShortlist,
       messages,
       notifications,
       saved,
@@ -97,6 +100,13 @@ async function signIn(app: ReturnType<typeof makeApp>['app']) {
 }
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+function requestSlot() {
+  const duration = 60;
+  const timezone = 'Asia/Kolkata';
+  const windows = [{ day: 'mon' as const, startTime: '09:00', endTime: '17:00' }];
+  const date = datesWithAvailability(new Date(), timezone, duration, windows, 90)[0]!;
+  return slotsForDate(date, timezone, duration, windows)[0]!.startsAt;
+}
 
 describe('API routes', () => {
   let ctx: ReturnType<typeof makeApp>;
@@ -627,11 +637,11 @@ describe('API routes', () => {
 
   it('an owner sends a request, both sides see it, and a duplicate is refused', async () => {
     const { pro, owner, needId } = await requestSetup();
-    const sent = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, note: 'Can we talk this week?' } });
+    const sent = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot(), note: 'Can we talk this week?' } });
     expect(sent.statusCode).toBe(201);
     expect(sent.json()).toMatchObject({ status: 'pending', professional: { name: 'Ravi Menon' } });
 
-    const dup = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } });
+    const dup = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     expect(dup.statusCode).toBe(409);
 
     const ownerList = (await ctx.app.inject({ method: 'GET', url: '/me/requests', headers: bearer(owner.token) })).json().requests;
@@ -653,7 +663,7 @@ describe('API routes', () => {
 
   it('concurrent request retries produce one active request', async () => {
     const { pro, owner, needId } = await requestSetup();
-    const send = () => ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } });
+    const send = () => ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     const results = await Promise.all([send(), send()]);
     expect(results.map((result) => result.statusCode).sort()).toEqual([201, 409]);
     expect(await ctx.requests.listByOwner(owner.id)).toHaveLength(1);
@@ -661,18 +671,18 @@ describe('API routes', () => {
 
   it('only owners can send, and only to approved professionals about their own open needs', async () => {
     const { pro, owner, needId } = await requestSetup();
-    const asPro = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(pro.token), payload: { needId, professionalId: pro.id } });
+    const asPro = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(pro.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     expect(asPro.statusCode).toBe(403);
     const stranger = await makeUser('owner-2', 'owner');
-    const notMine = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(stranger.token), payload: { needId, professionalId: pro.id } });
+    const notMine = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(stranger.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     expect(notMine.statusCode).toBe(404);
-    const ghost = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: 'nobody' } });
+    const ghost = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: 'nobody', startsAt: requestSlot() } });
     expect(ghost.statusCode).toBe(404);
   });
 
   it('the professional accepts, the owner cannot, and outsiders cannot see the request', async () => {
     const { pro, owner, needId } = await requestSetup();
-    const id = (await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } })).json().id as string;
+    const id = (await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } })).json().id as string;
     const url = `/me/requests/${id}/action`;
 
     const byOwner = await ctx.app.inject({ method: 'POST', url, headers: bearer(owner.token), payload: { action: 'accept' } });
@@ -693,7 +703,7 @@ describe('API routes', () => {
   it('participants can exchange messages on an accepted request and unread state clears on read', async () => {
     const owner = await makeUser('chat-owner', 'owner');
     const pro = await makeUser('chat-professional', 'professional');
-    const request = await ctx.requests.create({ needId: 'demo-need', ownerId: owner.id, professionalId: pro.id });
+    const request = await ctx.requests.create({ needId: 'demo-need', ownerId: owner.id, professionalId: pro.id, requestedSchedule: { startsAt: new Date(requestSlot()), durationMinutes: 60 } });
     await ctx.requests.setStatus(request.id, 'accepted');
     const requestId = request.id;
     const threadUrl = `/me/requests/${requestId}/messages`;
@@ -726,9 +736,9 @@ describe('API routes', () => {
 
   it('a declined request lets the owner send a fresh one', async () => {
     const { pro, owner, needId } = await requestSetup();
-    const first = (await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } })).json().id as string;
+    const first = (await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } })).json().id as string;
     await ctx.app.inject({ method: 'POST', url: `/me/requests/${first}/action`, headers: bearer(pro.token), payload: { action: 'decline' } });
-    const again = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } });
+    const again = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     expect(again.statusCode).toBe(201);
   });
 
@@ -792,7 +802,7 @@ describe('API routes', () => {
 
   it('DELETE /me removes the account, its profile, needs and requests, and the token stops working', async () => {
     const { pro, owner, needId } = await requestSetup();
-    await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } });
+    await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     const del = await ctx.app.inject({ method: 'DELETE', url: '/me', headers: bearer(owner.token) });
     expect(del.statusCode).toBe(204);
     expect((await ctx.app.inject({ method: 'GET', url: '/me', headers: bearer(owner.token) })).statusCode).toBe(401);
@@ -944,9 +954,44 @@ describe('API routes', () => {
     expect(await get('?industry=healthcare')).toHaveLength(0);
   });
 
+  it('syncs professional shortlists and filters/paginates opportunities on the server', async () => {
+    const { pro, owner, needId } = await requestSetup();
+    await ctx.app.inject({ method: 'POST', url: '/me/needs', headers: bearer(owner.token), payload: { title: 'Plan a second export channel', challenge: 'We need a second route to overseas buyers.', timeline: 'Within 6 months', expertise: ['marketing'], industry: 'textiles', budgetBand: 'mid', format: 'online' } });
+    const saved = await ctx.app.inject({ method: 'PUT', url: `/me/opportunity-shortlist/${needId}`, headers: bearer(pro.token) });
+    expect(saved.statusCode).toBe(204);
+    expect((await ctx.app.inject({ method: 'GET', url: '/me/opportunity-shortlist', headers: bearer(pro.token) })).json().ids).toContain(needId);
+    const firstPage = await ctx.app.inject({ method: 'GET', url: '/me/opportunities?limit=1', headers: bearer(pro.token) });
+    expect(firstPage.json().opportunities).toHaveLength(1);
+    expect(firstPage.json().total).toBe(2);
+    expect(firstPage.json().nextCursor).toBe('1');
+    const shortlisted = await ctx.app.inject({ method: 'GET', url: '/me/opportunities?shortlisted=true', headers: bearer(pro.token) });
+    expect(shortlisted.json().opportunities.map((item: { id: string }) => item.id)).toEqual([needId]);
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/me/opportunity-shortlist/${needId}`, headers: bearer(pro.token) })).statusCode).toBe(204);
+    expect((await ctx.app.inject({ method: 'GET', url: '/me/opportunity-shortlist', headers: bearer(pro.token) })).json().ids).not.toContain(needId);
+  });
+
+  it('accepting the same requested slot twice reserves it for only one owner request', async () => {
+    const { pro, owner, needId } = await requestSetup();
+    const secondNeedResponse = await ctx.app.inject({ method: 'POST', url: '/me/needs', headers: bearer(owner.token), payload: { title: 'Improve export pricing', challenge: 'We need to improve how we price and sell to buyers.', timeline: 'Within 6 months', expertise: ['marketing'], industry: 'textiles', budgetBand: 'mid', format: 'online' } });
+    const secondNeedId = secondNeedResponse.json().id as string;
+    const create = (targetNeed: string) => ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId: targetNeed, professionalId: pro.id, startsAt: requestSlot() } });
+    const first = await create(needId);
+    const second = await create(secondNeedId);
+    expect(first.statusCode).toBe(201);
+    expect(first.json().requestedSchedule.startsAt).toBe(requestSlot());
+    expect(second.statusCode).toBe(201);
+    const accept = (id: string) => ctx.app.inject({ method: 'POST', url: `/me/requests/${id}/action`, headers: bearer(pro.token), payload: { action: 'accept' } });
+    const accepted = await accept(first.json().id);
+    const collision = await accept(second.json().id);
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.json().scheduledAt).toBe(requestSlot());
+    expect(collision.statusCode).toBe(409);
+    expect(collision.json()).toEqual({ error: 'slot_unavailable' });
+  });
+
   it('requests create notifications for the other person, which can be read and marked read', async () => {
     const { pro, owner, needId } = await requestSetup();
-    const sent = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } });
+    const sent = await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     const requestId = sent.json().id as string;
 
     // The professional is told about the request; the owner has nothing yet.
@@ -968,7 +1013,7 @@ describe('API routes', () => {
 
   it('either person can schedule an accepted consultation, and completing waits for the start time', async () => {
     const { pro, owner, needId } = await requestSetup();
-    const id = (await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } })).json().id as string;
+    const id = (await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } })).json().id as string;
     const schedule = (token: string, startsAt: string) => ctx.app.inject({ method: 'POST', url: `/me/requests/${id}/schedule`, headers: bearer(token), payload: { startsAt } });
     const windows = [{ day: 'mon' as const, startTime: '09:00', endTime: '17:00' }];
     const dateKey = datesWithAvailability(new Date(), 'Asia/Kolkata', 60, windows, 90)[0]!;
@@ -1040,7 +1085,7 @@ describe('API routes', () => {
     // The owner sees it in search results and in the request.
     const found = (await ctx.app.inject({ method: 'GET', url: '/me/professionals', headers: bearer(owner.token) })).json().professionals[0];
     expect(found.photoUrl).toBe(`https://files.test/read/${key}`);
-    await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id } });
+    await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } });
     const mine = (await ctx.app.inject({ method: 'GET', url: '/me/requests', headers: bearer(owner.token) })).json().requests[0];
     expect(mine.professional.photoUrl).toBe(`https://files.test/read/${key}`);
 

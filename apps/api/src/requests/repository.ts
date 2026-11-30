@@ -12,6 +12,8 @@ export interface RequestRecord {
   note?: string;
   activeKey?: string;
   status: RequestStatus;
+  // Slot requested by the owner. It is not reserved until the professional accepts.
+  requestedSchedule?: { startsAt: Date; durationMinutes: number };
   // When the consultation is planned to start. Set after the request is accepted; completing needs it to have passed.
   scheduledAt?: Date;
   durationMinutes?: number;
@@ -27,6 +29,7 @@ export interface NewRequest {
   ownerId: string;
   professionalId: string;
   note?: string;
+  requestedSchedule: { startsAt: Date; durationMinutes: number };
 }
 
 export interface RequestRepository {
@@ -37,6 +40,8 @@ export interface RequestRepository {
   listByOwner(ownerId: string): Promise<RequestRecord[]>;
   listByProfessional(professionalId: string): Promise<RequestRecord[]>;
   setStatus(id: string, status: RequestStatus, now?: Date, expectedStatus?: RequestStatus): Promise<RequestRecord | null>;
+  // Accepts a requested slot and reserves it atomically against the unique occupied-minute index.
+  acceptRequestedSlot(id: string, now?: Date): Promise<RequestRecord | null>;
   setSchedule(id: string, scheduledAt: Date, durationMinutes: number, now?: Date, expectedRevision?: number): Promise<RequestRecord | null>;
   proposeSchedule(id: string, proposal: NonNullable<RequestRecord['pendingSchedule']>, revision?: number): Promise<RequestRecord | null>;
   // Removes every request this person sent or received (account deletion).
@@ -100,6 +105,25 @@ export class MongoRequestRepository implements RequestRepository {
     return this.requests.findOneAndUpdate({ id, ...(expectedStatus ? { status: expectedStatus } : {}) }, { $set: { status, updatedAt: now }, ...(!OPEN.includes(status) ? { $unset: { occupiedSlots: '' as const, activeKey: '' as const, pendingSchedule: '' as const } } : {}) }, { returnDocument: 'after', projection: { _id: 0 } });
   }
 
+  async acceptRequestedSlot(id: string, now = new Date()): Promise<RequestRecord | null> {
+    const current = await this.findById(id);
+    if (!current || current.status !== 'pending' || !current.requestedSchedule) return null;
+    const legacy = await this.requests.countDocuments({ professionalId: current.professionalId, status: 'accepted', scheduledAt: { $exists: true }, occupiedSlots: { $exists: false } });
+    if (legacy > 0) throw new LegacyScheduleError('legacy_schedule_requires_audit');
+    const { startsAt, durationMinutes } = current.requestedSchedule;
+    const occupiedSlots = occupiedMinutes(startsAt, durationMinutes);
+    try {
+      return await this.requests.findOneAndUpdate(
+        { id, status: 'pending', 'requestedSchedule.startsAt': startsAt },
+        { $set: { status: 'accepted', scheduledAt: startsAt, durationMinutes, occupiedSlots, updatedAt: now }, $inc: { scheduleRevision: 1 } },
+        { returnDocument: 'after', projection: { _id: 0 } },
+      );
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) throw new SlotConflictError('slot_conflict');
+      throw error;
+    }
+  }
+
   async setSchedule(id: string, scheduledAt: Date, durationMinutes: number, now = new Date(), expectedRevision?: number): Promise<RequestRecord | null> {
     const current = await this.findById(id);
     if (!current || current.status !== 'accepted' || (expectedRevision !== undefined && current.scheduleRevision !== expectedRevision)) return null;
@@ -158,6 +182,17 @@ export class InMemoryRequestRepository implements RequestRepository {
     found.status = status;
     if (!OPEN.includes(status)) { delete found.occupiedSlots; delete found.activeKey; delete found.pendingSchedule; }
     found.updatedAt = now;
+    return { ...found };
+  }
+
+  async acceptRequestedSlot(id: string, now = new Date()): Promise<RequestRecord | null> {
+    const found = this.all.find((item) => item.id === id && item.status === 'pending');
+    if (!found?.requestedSchedule) return null;
+    if (this.all.some((item) => item.professionalId === found.professionalId && item.status === 'accepted' && item.scheduledAt && !item.occupiedSlots)) throw new LegacyScheduleError('legacy_schedule_requires_audit');
+    const { startsAt, durationMinutes } = found.requestedSchedule;
+    const slots = occupiedMinutes(startsAt, durationMinutes);
+    if (this.all.some((item) => item.id !== id && item.professionalId === found.professionalId && item.occupiedSlots?.some((slot) => slots.includes(slot)))) throw new SlotConflictError('slot_conflict');
+    Object.assign(found, { status: 'accepted', scheduledAt: startsAt, durationMinutes, occupiedSlots: slots, scheduleRevision: (found.scheduleRevision ?? 0) + 1, updatedAt: now });
     return { ...found };
   }
 

@@ -79,6 +79,13 @@ export function RequestCard({
         </View>
       ) : null}
 
+      {waiting && item.requestedSchedule ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.background, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm + 2 }}>
+          <Icon name="calendar-outline" size={16} color={colors.primary} />
+          <Text style={[type.caption, { color: colors.text }]}>{t('request.requestedTime', { when: formatWhen(item.requestedSchedule.startsAt, item.consultation?.timezone) })}</Text>
+        </View>
+      ) : null}
+
       {/* Accepted requests show when the consultation is planned. */}
       {accepted || item.status === 'completed' ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.background, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm + 2 }}>

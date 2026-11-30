@@ -113,8 +113,9 @@ export interface ProfessionalProfile {
   durationMinutes: number | null;
   engagementType: string | null;
   days: string[];
-  availabilityWindows: { day: string; startTime: string; endTime: string }[];
+  availabilityWindows: WeeklyAvailabilityWindow[];
   timezone: string | null;
+  occupiedSlots?: string[];
   employmentHistory: { id: string; title: string; organization: string; startDate: string; endDate?: string; current: boolean }[];
   educationHistory: { id: string; institution: string; qualification: string; fieldOfStudy?: string; completionYear?: number }[];
   certifications: { id: string; name: string; issuer: string; issueYear?: number }[];
@@ -128,6 +129,7 @@ export interface RequestItem {
   note: string | null;
   createdAt: string;
   pendingSchedule?: { id: string; startsAt: string; durationMinutes: number; proposedBy: 'owner' | 'professional' } | null;
+  requestedSchedule?: { startsAt: string; durationMinutes: number } | null;
   scheduledAt: string | null; // planned start of the consultation, once someone has set it
   consultation?: {
     durationMinutes: number | null;
@@ -178,6 +180,11 @@ export interface SearchParams {
   needId?: string | null;
   saved?: 'true' | null; // only professionals the owner has saved
   availability?: 'configured' | null;
+  timeline?: string | null;
+  shortlisted?: 'true' | null;
+  sort?: 'relevance' | 'title' | null;
+  cursor?: string | number | null;
+  limit?: number | null;
 }
 
 // Turns the choices into a query string, skipping empty ones.
@@ -262,7 +269,7 @@ export const api = {
     request<{ saved: boolean; professional: ProfessionalProfile; needs: { id: string; title: string; requestStatus: RequestStatus | null }[] }>('GET', `/me/professionals/${id}`, { token }),
   saveProfessional: (token: string, id: string) => request<Record<string, never>>('PUT', `/me/saved/${id}`, { token }),
   unsaveProfessional: (token: string, id: string) => request<Record<string, never>>('DELETE', `/me/saved/${id}`, { token }),
-  sendRequest: (token: string, input: { needId: string; professionalId: string; note?: string }) =>
+  sendRequest: (token: string, input: { needId: string; professionalId: string; note?: string; startsAt: string }) =>
     request<RequestItem>('POST', '/me/requests', { token, body: input }),
   getRequests: (token: string) => request<{ requests: RequestItem[] }>('GET', '/me/requests', { token }),
   getConversations: (token: string) => request<{ conversations: Conversation[] }>('GET', '/me/conversations', { token }),
@@ -280,7 +287,10 @@ export const api = {
   actOnRequest: (token: string, id: string, action: 'accept' | 'decline' | 'cancel' | 'complete') =>
     request<RequestItem>('POST', `/me/requests/${id}/action`, { token, body: { action } }),
   getOpportunities: (token: string, params: SearchParams = {}) =>
-    request<{ opportunities: Opportunity[] }>('GET', `/me/opportunities${queryString(params)}`, { token }),
+    request<{ opportunities: Opportunity[]; total: number; nextCursor: string | null; timelines: string[] }>('GET', `/me/opportunities${queryString(params)}`, { token }),
+  getOpportunityShortlist: (token: string) => request<{ ids: string[] }>('GET', '/me/opportunity-shortlist', { token }),
+  addOpportunityShortlist: (token: string, id: string) => request<Record<string, never>>('PUT', `/me/opportunity-shortlist/${id}`, { token }),
+  removeOpportunityShortlist: (token: string, id: string) => request<Record<string, never>>('DELETE', `/me/opportunity-shortlist/${id}`, { token }),
   getOpportunity: (token: string, id: string) => request<{ opportunity: OpportunityDetail }>('GET', `/me/opportunities/${id}`, { token }),
   searchProfessionals: (token: string, params: SearchParams = {}) =>
     request<{ professionals: Match[] }>('GET', `/me/professionals${queryString(params)}`, { token }),

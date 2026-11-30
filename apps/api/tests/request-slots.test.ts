@@ -8,8 +8,8 @@ describe('consultation slot occupancy', () => {
   });
   it('rejects overlapping unequal-start bookings and releases cancellation occupancy', async () => {
     const repository = new InMemoryRequestRepository();
-    const first = await repository.create({ needId: 'need1', ownerId: 'owner1', professionalId: 'pro' });
-    const second = await repository.create({ needId: 'need2', ownerId: 'owner2', professionalId: 'pro' });
+    const first = await repository.create({ needId: 'need1', ownerId: 'owner1', professionalId: 'pro', requestedSchedule: { startsAt: new Date('2030-01-01T03:15:00Z'), durationMinutes: 60 } });
+    const second = await repository.create({ needId: 'need2', ownerId: 'owner2', professionalId: 'pro', requestedSchedule: { startsAt: new Date('2030-01-01T03:45:00Z'), durationMinutes: 30 } });
     await repository.setStatus(first.id, 'accepted');
     await repository.setStatus(second.id, 'accepted');
     await repository.setSchedule(first.id, new Date('2030-01-01T03:15:00Z'), 60);

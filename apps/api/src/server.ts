@@ -15,6 +15,7 @@ import { MongoUserRepository } from './users/repository.js';
 import { MongoGrievanceRepository } from './grievances/repository.js';
 import { MongoMessageRepository } from './messages/repository.js';
 import { MongoCallRepository } from './calls/repository.js';
+import { MongoOpportunityShortlistRepository } from './opportunity-shortlist/repository.js';
 
 const config = loadConfig();
 const mongo = new MongoClient(config.mongo.uri);
@@ -38,6 +39,8 @@ const notifications = new MongoNotificationRepository(db);
 await notifications.ensureIndexes();
 const saved = new MongoSavedRepository(db);
 await saved.ensureIndexes();
+const opportunityShortlist = new MongoOpportunityShortlistRepository(db);
+await opportunityShortlist.ensureIndexes();
 const grievances = new MongoGrievanceRepository(db);
 await grievances.ensureIndexes();
 
@@ -50,6 +53,7 @@ const app = buildApp({
   profiles,
   needs,
   requests,
+  opportunityShortlist,
   messages,
   calls,
   agora: config.agora,

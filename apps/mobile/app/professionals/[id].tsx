@@ -13,6 +13,7 @@ import { useToast } from '@/components/toast';
 import { useTheme } from '@/components/use-theme';
 import { SaveButton } from '@/features/needs/save-button';
 import { useSession } from '@/features/auth/session-provider';
+import { TimeSheet } from '@/features/requests/time-sheet';
 import { placeLine } from '@/features/onboarding/wizard-utils';
 import { api, ApiError, type ProfessionalProfile, type RequestStatus } from '@/lib/api';
 import { t } from '@/i18n';
@@ -59,7 +60,7 @@ function Tags({ items }: { items: string[] }) {
 // Send request button. No phone, LinkedIn or email: contact details are shared only after they accept.
 export default function ProfessionalProfilePage() {
   const { colors, radius, space, type } = useTheme();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, needId: requestedNeedId } = useLocalSearchParams<{ id: string; needId?: string }>();
   const router = useRouter();
   const { token } = useSession();
   const { showToast } = useToast();
@@ -71,6 +72,8 @@ export default function ProfessionalProfilePage() {
   const [open, setOpen] = useState(false);
   const [needId, setNeedId] = useState<string | null>(null);
   const [note, setNote] = useState('');
+  const [requestedStart, setRequestedStart] = useState<string | null>(null);
+  const [timePicker, setTimePicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,11 +90,11 @@ export default function ProfessionalProfilePage() {
         setPro(r.professional);
         setSaved(r.saved);
         setNeeds(r.needs);
-        setNeedId(r.needs.find((n) => !n.requestStatus)?.id ?? null);
+        setNeedId(r.needs.find((n) => n.id === requestedNeedId && !n.requestStatus)?.id ?? r.needs.find((n) => !n.requestStatus)?.id ?? null);
       })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [token, id, reload]);
+  }, [token, id, requestedNeedId, reload]);
 
   // Send the request for the chosen need, then mark that need as waiting.
   async function send() {
@@ -99,10 +102,12 @@ export default function ProfessionalProfilePage() {
     setBusy(true);
     setError(null);
     try {
-      await api.sendRequest(token, { needId, professionalId: pro.id, note: note.trim() || undefined });
+      if (!requestedStart) return;
+      await api.sendRequest(token, { needId, professionalId: pro.id, note: note.trim() || undefined, startsAt: requestedStart });
       setNeeds((list) => list.map((n) => (n.id === needId ? { ...n, requestStatus: 'pending' } : n)));
       setNeedId(null);
       setNote('');
+      setRequestedStart(null);
       setOpen(false);
       showToast(t('request.sentToast'), 'success');
     } catch (err) {
@@ -217,15 +222,17 @@ export default function ProfessionalProfilePage() {
               {free.length > 1 ? (
                 <>
                   <Text style={[type.caption, { color: colors.muted }]}>{t('professional.chooseNeed')}</Text>
-                  <OptionChips options={free.map((n) => ({ value: n.id, label: n.title }))} selected={needId ? [needId] : []} onChange={([v]) => setNeedId(v ?? null)} />
+                  <OptionChips options={free.map((n) => ({ value: n.id, label: n.title }))} selected={needId ? [needId] : []} onChange={([v]) => { setNeedId(v ?? null); setRequestedStart(null); }} />
                 </>
               ) : null}
+              <Button variant="secondary" label={requestedStart ? `${t('consult.when', { when: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: pro.timezone ?? undefined }).format(new Date(requestedStart)) })} · ${t('consult.change')}` : t('consult.requestSlot')} onPress={() => { setOpen(false); setTimePicker(true); }} disabled={!pro.durationMinutes || !pro.timezone || !pro.availabilityWindows.length} />
               <Text style={[type.caption, { color: colors.muted }]}>{t('request.sharingNotice')}</Text>
           <Input label={t('request.noteLabel')} value={note} onChangeText={setNote} multiline />
               {error ? <Text style={[type.caption, { color: colors.danger }]}>{error}</Text> : null}
-              <Button label={t('request.send')} onPress={send} disabled={busy || !needId} />
+              <Button label={t('request.send')} onPress={send} disabled={busy || !needId || !requestedStart} />
             </View>
           </BottomSheet>
+          <TimeSheet visible={timePicker} onClose={() => { setTimePicker(false); setOpen(true); }} onConfirm={(iso) => { setRequestedStart(iso); setTimePicker(false); setOpen(true); }} busy={busy} availabilityWindows={pro.availabilityWindows} timezone={pro.timezone} durationMinutes={pro.durationMinutes} occupiedSlots={pro.occupiedSlots} />
         </>
       ) : null}
     </TabScreen>

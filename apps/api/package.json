@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests scripts",
     "test": "vitest run",
+    "test:integration": "vitest run tests/mongo-concurrency.integration.test.ts",
     "demo:add": "node --env-file=.env --import tsx scripts/demo-professionals.ts add",
     "demo:remove": "node --env-file=.env --import tsx scripts/demo-professionals.ts remove",
     "pros": "node --env-file=.env --import tsx scripts/professionals.ts",

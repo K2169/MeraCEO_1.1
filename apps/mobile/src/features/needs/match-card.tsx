@@ -1,18 +1,13 @@
 import { type Href, useRouter } from 'expo-router';
-import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/avatar';
-import { BottomSheet } from '@/components/bottom-sheet';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Icon } from '@/components/icon';
 import { SaveButton } from './save-button';
-import { Input } from '@/components/input';
 import { useTheme } from '@/components/use-theme';
-import { useToast } from '@/components/toast';
-import { useSession } from '@/features/auth/session-provider';
-import { api, ApiError, type Match, type RequestStatus } from '@/lib/api';
+import { type Match, type RequestStatus } from '@/lib/api';
 import { placeLine } from '@/features/onboarding/wizard-utils';
 import { t } from '@/i18n';
 
@@ -29,32 +24,9 @@ function reasonText(match: Match, reason: Match['reasons'][number]): string {
 // Without a need there is nothing to send a request about, so the Send button is left out.
 export function MatchCard({ match, needId }: { match: Match; needId?: string }) {
   const { colors, radius, space, type } = useTheme();
-  const { token } = useSession();
-  const { showToast } = useToast();
   const router = useRouter();
   // Status of the request for this person: starts from the server value and changes after sending.
-  const [status, setStatus] = useState<RequestStatus | null>(match.requestStatus);
-  const [open, setOpen] = useState(false);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Send the request with the optional note, then show it as waiting for a reply.
-  async function send() {
-    if (!token || !needId) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.sendRequest(token, { needId, professionalId: match.id, note: note.trim() || undefined });
-      setStatus('pending');
-      setOpen(false);
-      showToast(t('request.sentToast'), 'success');
-    } catch (err) {
-      setError(err instanceof ApiError && err.status === 409 ? t('request.exists') : t('request.sendFailed'));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const status: RequestStatus | null = match.requestStatus;
 
   // A request that is still open (waiting or accepted) replaces the button with its status.
   const hasOpenRequest = status === 'pending' || status === 'accepted';
@@ -105,21 +77,12 @@ export function MatchCard({ match, needId }: { match: Match; needId?: string }) 
                 <Text style={[type.caption, { color: colors.primary }]}>{t(`status.${status}`)}</Text>
               </View>
             ) : (
-              <Button label={t('request.send')} onPress={() => setOpen(true)} small />
+              <Button label={t('request.send')} onPress={() => router.push(`/professionals/${match.id}?needId=${needId}` as Href)} small />
             )
           ) : null}
         </View>
       ) : null}
 
-      <BottomSheet visible={open} onClose={() => setOpen(false)} title={t('request.sendTitle')}>
-        <View style={{ gap: space.md, paddingBottom: space.md }}>
-          <Text style={[type.body, { color: colors.muted }]}>{t('request.toPerson', { name: match.name })}</Text>
-          <Text style={[type.caption, { color: colors.muted }]}>{t('request.sharingNotice')}</Text>
-          <Input label={t('request.noteLabel')} value={note} onChangeText={setNote} multiline />
-          {error ? <Text style={[type.caption, { color: colors.danger }]}>{error}</Text> : null}
-          <Button label={t('request.send')} onPress={send} disabled={busy} />
-        </View>
-      </BottomSheet>
     </Card>
   );
 }

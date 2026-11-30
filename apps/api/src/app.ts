@@ -31,7 +31,8 @@ import { CONSENT_TYPES, type ConsentEvent, type ConsentRepository } from './cons
 import type { NotificationRepository, NotificationType } from './notifications/repository.js';
 import type { SavedRepository } from './saved/repository.js';
 import { DuplicateNeedError, type NeedRecord, type NeedRepository } from './needs/repository.js';
-import { ActiveRequestExistsError, LegacyScheduleError, SlotConflictError, type RequestRecord, type RequestRepository } from './requests/repository.js';
+import { ActiveRequestExistsError, LegacyScheduleError, occupiedMinutes, SlotConflictError, type RequestRecord, type RequestRepository } from './requests/repository.js';
+import type { OpportunityShortlistRepository } from './opportunity-shortlist/repository.js';
 import type { ProfileRepository } from './profiles/repository.js';
 import { UPLOAD_KINDS } from './storage/presign.js';
 import type { Storage } from './storage/storage.js';
@@ -54,6 +55,7 @@ export interface AppDeps {
   profiles: ProfileRepository;
   needs: NeedRepository;
   requests: RequestRepository;
+  opportunityShortlist: OpportunityShortlistRepository;
   messages: MessageRepository;
   calls?: CallRepository;
   agora?: { appId: string; appCertificate: string } | null;
@@ -98,6 +100,11 @@ const searchQuery = z.object({
   saved: z.enum(['true']).optional(),
   // Show professionals who have a complete, structured consultation schedule.
   availability: z.enum(['configured']).optional(),
+  timeline: z.string().trim().max(100).optional(),
+  shortlisted: z.enum(['true']).optional(),
+  sort: z.enum(['relevance', 'title']).default('relevance'),
+  cursor: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 // True when every word typed appears somewhere in the text (case does not matter).
 const matchesText = (text: string, query: string) => query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.toLowerCase().includes(word));
@@ -441,12 +448,13 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
   app.get('/me/export', async (req, reply) => {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
-    const [profile, needs, requests, consents, savedProfessionals] = await Promise.all([
+    const [profile, needs, requests, consents, savedProfessionals, shortlistedOpportunities] = await Promise.all([
       deps.profiles.findByUserId(user.id),
       user.role === 'owner' ? deps.needs.listByOwner(user.id) : Promise.resolve([]),
       user.role === 'owner' ? deps.requests.listByOwner(user.id) : deps.requests.listByProfessional(user.id),
       deps.consents.listForUser(user.id),
       user.role === 'owner' ? deps.saved.listForOwner(user.id) : Promise.resolve([]),
+      user.role === 'professional' ? deps.opportunityShortlist.listForProfessional(user.id) : Promise.resolve([]),
     ]);
     return {
       exportedAt: new Date().toISOString(),
@@ -456,6 +464,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       requests,
       consents,
       savedProfessionals,
+      shortlistedOpportunities,
     };
   });
 
@@ -470,6 +479,8 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     await deps.notifications.deleteForUser(user.id);
     await deps.saved.deleteForOwner(user.id);
     await deps.saved.deleteForProfessional(user.id);
+    await deps.opportunityShortlist.deleteForProfessional(user.id);
+    if (user.role === 'owner') for (const need of await deps.needs.listByOwner(user.id)) await deps.opportunityShortlist.deleteForNeed(need.id);
     await deps.needs.deleteByOwner(user.id);
     await deps.profiles.deleteByUserId(user.id);
     // Remove every uploaded file (photo, logo, credentials) before the records that point to them.
@@ -632,6 +643,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
         engagementType: pro.engagementType ?? null,
         days: pro.days ?? [],
         availabilityWindows: pro.availabilityWindows ?? [],
+        occupiedSlots: (await deps.requests.listByProfessional(id)).filter((request) => request.status === 'accepted' && request.scheduledAt && request.durationMinutes).flatMap((request) => request.occupiedSlots ?? occupiedMinutes(request.scheduledAt!, request.durationMinutes!)),
         employmentHistory: (pro.employmentHistory ?? []).map(({ id, title, organization, startDate, endDate, current }) => ({ id, title, organization, startDate, ...(endDate ? { endDate } : {}), current })),
         educationHistory: (pro.educationHistory ?? []).map(({ id, qualification, institution, fieldOfStudy, completionYear }) => ({ id, qualification, institution, ...(fieldOfStudy ? { fieldOfStudy } : {}), ...(completionYear ? { completionYear } : {}) })),
         certifications: (pro.certifications ?? []).map(({ id, name, issuer, issueYear }) => ({ id, name, issuer, ...(issueYear ? { issueYear } : {}) })),
@@ -675,11 +687,16 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const pro = profile.data as unknown as ProfessionalOnboarding;
     const query = searchQuery.safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: 'invalid_query' });
-    const { q, expertise, industry } = query.data;
+    const { q, expertise, industry, fee, format, timeline, shortlisted, sort, cursor, limit } = query.data;
+    const savedIds = shortlisted ? new Set(await deps.opportunityShortlist.listForProfessional(user.id)) : null;
     const scored = [];
+    const timelines = new Set<string>();
     for (const need of await deps.needs.listOpen()) {
       if (expertise && !need.expertise.includes(expertise)) continue;
       if (industry && need.industry !== industry) continue;
+      if (fee && need.budgetBand !== fee) continue;
+      if (format && need.format !== format) continue;
+      if (savedIds && !savedIds.has(need.id)) continue;
       const ownerProfile = await deps.profiles.findByUserId(need.ownerId);
       const owner = ownerProfile?.data as unknown as OwnerOnboarding | undefined;
       const result = matchProfessional(pro, {
@@ -691,6 +708,8 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       });
       if (result.score === 0) continue;
       if (q && !matchesText(`${need.title} ${need.challenge} ${owner?.businessName ?? ''}`, q)) continue;
+      if (need.timeline) timelines.add(need.timeline);
+      if (timeline && need.timeline !== timeline) continue;
       scored.push({
         id: need.id,
         title: need.title,
@@ -709,7 +728,40 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
         ...result,
       });
     }
-    return { opportunities: rankMatches(scored) };
+    const ranked = rankMatches(scored);
+    if (sort === 'title') ranked.sort((a, b) => a.title.localeCompare(b.title, 'en') || a.id.localeCompare(b.id, 'en'));
+    const opportunities = ranked.slice(cursor, cursor + limit);
+    return { opportunities, total: ranked.length, nextCursor: cursor + opportunities.length < ranked.length ? String(cursor + opportunities.length) : null, timelines: [...timelines].sort((a, b) => a.localeCompare(b, 'en')) };
+  });
+
+  app.get('/me/opportunity-shortlist', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
+    return { ids: await deps.opportunityShortlist.listForProfessional(user.id) };
+  });
+  app.put('/me/opportunity-shortlist/:needId', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
+    if (!(await matchablePool()).some((candidate) => candidate.userId === user.id)) return reply.code(404).send({ error: 'opportunity_not_found' });
+    const needId = (req.params as { needId: string }).needId;
+    const need = await deps.needs.findById(needId);
+    const profile = await deps.profiles.findByUserId(user.id);
+    const ownerProfile = need ? await deps.profiles.findByUserId(need.ownerId) : null;
+    const professional = profile?.data as unknown as ProfessionalOnboarding | undefined;
+    const owner = ownerProfile?.data as unknown as OwnerOnboarding | undefined;
+    const match = need && need.status === 'open' && professional && owner ? matchProfessional(professional, { expertise: need.expertise, industry: need.industry, budgetBand: need.budgetBand, format: need.format, businessProfile: { teamSize: owner.teamSize, revenue: owner.revenue } }) : null;
+    if (!match || match.score === 0) return reply.code(404).send({ error: 'opportunity_not_found' });
+    await deps.opportunityShortlist.add(user.id, needId);
+    return reply.code(204).send();
+  });
+  app.delete('/me/opportunity-shortlist/:needId', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
+    await deps.opportunityShortlist.remove(user.id, (req.params as { needId: string }).needId);
+    return reply.code(204).send();
   });
 
   // P8: open one opportunity only when this professional is eligible for its matching feed.
@@ -827,6 +879,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const { needId } = req.params as { needId: string };
     const need = await deps.needs.close(user.id, needId);
     if (!need) return reply.code(404).send({ error: 'need_not_found' });
+    await deps.opportunityShortlist.deleteForNeed(needId);
     return publicNeed(need);
   });
 
@@ -883,7 +936,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       timezone: pro?.timezone ?? null,
       availabilityWindows: pro?.availabilityWindows?.map(({ day, startTime, endTime }) => ({ day, startTime, endTime })) ?? [],
     };
-    const base = { id: request.id, status: request.status, note: request.note ?? null, createdAt: request.createdAt, scheduledAt: request.scheduledAt ?? null, pendingSchedule: request.pendingSchedule ?? null, consultation };
+    const base = { id: request.id, status: request.status, note: request.note ?? null, createdAt: request.createdAt, scheduledAt: request.scheduledAt ?? null, requestedSchedule: request.requestedSchedule ?? null, pendingSchedule: request.pendingSchedule ?? null, consultation };
     if (viewer === 'owner') {
       const photoUrl = proProfile?.photoKey ? await deps.storage.readUrl(proProfile.photoKey) : null;
       return { ...base, need: { id: request.needId, title: need?.title ?? '' }, professional: { id: request.professionalId, name: pro ? professionalPublicName(pro) : '', headline: pro?.headline ?? '', photoUrl } };
@@ -945,10 +998,20 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     if (!need || need.ownerId !== user.id || need.status !== 'open') return reply.code(404).send({ error: 'need_not_found' });
     // Only professionals who are approved and available can be asked.
     const pool = await matchablePool();
-    if (!pool.some((p) => p.userId === body.data.professionalId)) return reply.code(404).send({ error: 'professional_not_found' });
+    const matchedProfessional = pool.find((p) => p.userId === body.data.professionalId);
+    if (!matchedProfessional) return reply.code(404).send({ error: 'professional_not_found' });
     if (await deps.requests.findActive(need.id, body.data.professionalId)) return reply.code(409).send({ error: 'request_exists' });
+    const professional = matchedProfessional.data as unknown as ProfessionalOnboarding;
+    const startsAt = new Date(body.data.startsAt);
+    const now = Date.now();
+    if (startsAt.getTime() <= now || startsAt.getTime() > now + 90 * 24 * 3600 * 1000) return reply.code(400).send({ error: 'invalid_time' });
+    if (!professional.timezone || !professional.durationMinutes || !professional.availabilityWindows?.length) return reply.code(409).send({ error: 'availability_not_configured' });
+    if (!isWithinAvailability(startsAt, professional.timezone, professional.durationMinutes, professional.availabilityWindows)) return reply.code(400).send({ error: 'outside_availability' });
+    const requestedMinutes = new Set(occupiedMinutes(startsAt, professional.durationMinutes));
+    const alreadyBooked = (await deps.requests.listByProfessional(body.data.professionalId)).some((request) => request.status === 'accepted' && request.scheduledAt && request.durationMinutes && (request.occupiedSlots ?? occupiedMinutes(request.scheduledAt, request.durationMinutes)).some((minute) => requestedMinutes.has(minute)));
+    if (alreadyBooked) return reply.code(409).send({ error: 'slot_unavailable' });
     let created;
-    try { created = await deps.requests.create({ needId: need.id, ownerId: user.id, professionalId: body.data.professionalId, note: body.data.note }); }
+    try { created = await deps.requests.create({ needId: need.id, ownerId: user.id, professionalId: body.data.professionalId, note: body.data.note, requestedSchedule: { startsAt, durationMinutes: professional.durationMinutes } }); }
     catch (error) { if (error instanceof ActiveRequestExistsError) return reply.code(409).send({ error: 'request_exists' }); throw error; }
     await notify(created, created.professionalId, user.id, 'request_received');
     return reply.code(201).send(await requestView(created, 'owner'));
@@ -1167,7 +1230,15 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       const status = result.code === REQUEST_ERROR_CODES.forbidden ? 403 : 409;
       return reply.code(status).send({ error: result.code });
     }
-    const updated = await deps.requests.setStatus(request.id, result.status, undefined, request.status);
+    let updated: RequestRecord | null;
+    if (body.data.action === 'accept' && request.requestedSchedule) {
+      try { updated = await deps.requests.acceptRequestedSlot(request.id); }
+      catch (error) {
+        if (error instanceof SlotConflictError) return reply.code(409).send({ error: 'slot_unavailable' });
+        if (error instanceof LegacyScheduleError) return reply.code(409).send({ error: 'legacy_schedule_requires_review' });
+        throw error;
+      }
+    } else updated = await deps.requests.setStatus(request.id, result.status, undefined, request.status);
     if (!updated) return reply.code(409).send({ error: 'request_changed' });
     // The other person on the request hears about it.
     const other = user.id === request.ownerId ? request.professionalId : request.ownerId;

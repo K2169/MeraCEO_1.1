@@ -29,6 +29,7 @@ export function TimeSheet({
   availabilityWindows,
   timezone,
   durationMinutes,
+  occupiedSlots = [],
 }: {
   visible: boolean;
   onClose: () => void;
@@ -37,6 +38,7 @@ export function TimeSheet({
   availabilityWindows: readonly WeeklyAvailabilityWindow[];
   timezone: string | null;
   durationMinutes: number | null;
+  occupiedSlots?: readonly string[];
 }) {
   const { colors, radius, space, type } = useTheme();
   const [chosenDate, setChosenDate] = useState<string | null>(null);
@@ -46,8 +48,13 @@ export function TimeSheet({
     ? datesWithAvailability(now, timezone, durationMinutes, availabilityWindows, DAYS_AHEAD)
     : [];
   const selectedDate = chosenDate && availableDates.includes(chosenDate) ? chosenDate : availableDates[0] ?? null;
+  const occupied = new Set(occupiedSlots);
   const availableSlots = selectedDate && timezone && durationMinutes
     ? slotsForDate(selectedDate, timezone, durationMinutes, availabilityWindows, now)
+      .filter((slot) => {
+        const firstMinute = Math.floor(new Date(slot.startsAt).getTime() / 60000);
+        return !Array.from({ length: durationMinutes }, (_, offset) => String(firstMinute + offset)).some((minute) => occupied.has(minute));
+      })
     : [];
   const selectedSlot = availableSlots.find((slot) => slot.startsAt === chosenStart) ?? null;
   const configured = Boolean(timezone && durationMinutes && availabilityWindows.length);
@@ -104,6 +111,7 @@ export function TimeSheet({
             {selectedDate ? (
               <View style={{ gap: space.sm }}>
                 <Text style={[type.caption, { color: colors.muted }]}>{t('consult.pickTime')}</Text>
+                {availableSlots.length === 0 ? <Text style={[type.body, { color: colors.muted }]}>{t('consult.noAvailability')}</Text> : null}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                   {availableSlots.map((slot) => {
                     const selected = selectedSlot?.startsAt === slot.startsAt;
