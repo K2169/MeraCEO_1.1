@@ -744,7 +744,6 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
     if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
-    if (!(await matchablePool()).some((candidate) => candidate.userId === user.id)) return reply.code(404).send({ error: 'opportunity_not_found' });
     const needId = (req.params as { needId: string }).needId;
     const need = await deps.needs.findById(needId);
     const profile = await deps.profiles.findByUserId(user.id);

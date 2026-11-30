@@ -56,7 +56,7 @@ export default function ProfessionalHome() {
     const params = { q, expertise, industry: filters.industry, fee: filters.fee, format: filters.format, timeline: timeline === 'all' ? null : timeline, shortlisted: onlyShortlisted ? 'true' as const : null, sort, cursor: 0, limit: 20 };
     api
       .getOpportunities(token, params)
-      .then((r) => { if (!stale) { setItems(r.opportunities); setTotal(r.total); setNextCursor(r.nextCursor); setTimelines(r.timelines); } })
+      .then((r) => { if (!stale) { setItems(r.opportunities); setTotal(r.total ?? r.opportunities.length); setNextCursor(r.nextCursor ?? null); setTimelines(Array.isArray(r.timelines) ? r.timelines : []); } })
       .catch(() => !stale && setFeedFailed(true));
     return () => {
       stale = true;

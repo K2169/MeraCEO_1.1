@@ -21,7 +21,6 @@ export function useOpportunityShortlist() {
   const { user, token } = useSession();
   const userId = user?.id;
   const ids = useSyncExternalStore(subscribe, () => userId ? records.get(userId) ?? EMPTY : EMPTY);
-  const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -39,12 +38,12 @@ export function useOpportunityShortlist() {
       }
       if ((parsed as string[]).length) await AsyncStorage.removeItem(key(userId));
       const current = (parsed as string[]).length ? await api.getOpportunityShortlist(token) : server;
-      records.set(userId, [...new Set(current.ids)]); loaded.add(userId); notify(); setReady(true);
+      records.set(userId, [...new Set(current.ids)]); loaded.add(userId); notify();
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [userId, token, attempt]);
   async function toggle(id: string) {
-    if (!userId || !ready || !loaded.has(userId)) return;
+    if (!userId || !loaded.has(userId)) return;
     const operation = (queues.get(userId) ?? Promise.resolve()).then(async () => {
       const current = records.get(userId) ?? EMPTY;
       if (!token) throw new Error('No session');
@@ -57,7 +56,7 @@ export function useOpportunityShortlist() {
     try { await operation; setFailed(false); } catch { setFailed(true); }
   }
   const retry = useCallback(() => { if (userId) loaded.delete(userId); setFailed(false); setAttempt((value) => value + 1); }, [userId]);
-  return { ids, isSaved: (id: string) => ids.includes(id), ready: !!userId && loaded.has(userId) && ready, failed, toggle, retry, refresh: retry };
+  return { ids, isSaved: (id: string) => ids.includes(id), ready: !!userId && loaded.has(userId), failed, toggle, retry, refresh: retry };
 }
 
 // Shared P5/P8 action publishes state only after the shortlist is saved successfully.

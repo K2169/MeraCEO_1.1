@@ -956,6 +956,9 @@ describe('API routes', () => {
 
   it('syncs professional shortlists and filters/paginates opportunities on the server', async () => {
     const { pro, owner, needId } = await requestSetup();
+    // Opting out hides this professional from owner matching; it must not block
+    // their own opportunity feed or saving opportunities from it.
+    await ctx.app.inject({ method: 'POST', url: '/me/consents', headers: bearer(pro.token), payload: { consents: [{ type: 'matching', granted: false }] } });
     await ctx.app.inject({ method: 'POST', url: '/me/needs', headers: bearer(owner.token), payload: { title: 'Plan a second export channel', challenge: 'We need a second route to overseas buyers.', timeline: 'Within 6 months', expertise: ['marketing'], industry: 'textiles', budgetBand: 'mid', format: 'online' } });
     const saved = await ctx.app.inject({ method: 'PUT', url: `/me/opportunity-shortlist/${needId}`, headers: bearer(pro.token) });
     expect(saved.statusCode).toBe(204);
