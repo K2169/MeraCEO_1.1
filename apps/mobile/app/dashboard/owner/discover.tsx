@@ -15,6 +15,7 @@ import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
 import { activeFilterCount, FilterSheet, NO_FILTERS } from '@/features/discovery/filter-sheet';
 import { MatchCard } from '@/features/needs/match-card';
+import { OwnerDiscoveryExplainerClip } from '@/features/dashboard/owner-explainer-clips';
 import { api, type Match, type Need } from '@/lib/api';
 import { t } from '@/i18n';
 
@@ -110,6 +111,8 @@ export default function OwnerDiscover() {
           />
         ) : null}
       </View>
+
+      <OwnerDiscoveryExplainerClip />
 
       {feedFailed ? <View style={{ gap: space.sm }}><Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text><Button label={t('common.retry')} onPress={() => setFeedReload((value) => value + 1)} /></View> : results === null ? <ActivityIndicator color={colors.primary} /> : null}
 

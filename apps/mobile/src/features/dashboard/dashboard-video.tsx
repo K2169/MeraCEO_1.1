@@ -10,7 +10,7 @@ import { t } from '@/i18n';
 const HOME_VIDEO = require('@/assets/videos/video_testing_1.mp4');
 
 // Shared home-screen brand video. It only plays while this screen is focused and the app is active.
-export function DashboardVideo() {
+export function DashboardVideo({ pausePlayback = false }: { pausePlayback?: boolean }) {
   const { colors, radius, space } = useTheme();
   const [muted, setMuted] = useState(true);
   const [paused, setPaused] = useState(false);
@@ -23,7 +23,7 @@ export function DashboardVideo() {
   useFocusEffect(
     useCallback(() => {
       const syncPlayback = (state: string | null | undefined) => {
-        if (state === 'active' && !paused) player.play();
+        if (state === 'active' && !paused && !pausePlayback) player.play();
         else player.pause();
       };
       syncPlayback(AppState.currentState);
@@ -32,7 +32,7 @@ export function DashboardVideo() {
         subscription.remove();
         player.pause();
       };
-    }, [paused, player]),
+    }, [paused, pausePlayback, player]),
   );
 
   function toggleSound() {

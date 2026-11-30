@@ -7,6 +7,7 @@ import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { DashboardSummary } from '@/features/dashboard/dashboard-summary';
 import { DashboardVideo } from '@/features/dashboard/dashboard-video';
+import { OwnerHomeExplainerClip } from '@/features/dashboard/owner-explainer-clips';
 import { BellButton } from '@/features/notifications/bell-button';
 import { useSession } from '@/features/auth/session-provider';
 import { api } from '@/lib/api';
@@ -18,6 +19,7 @@ export default function OwnerDashboard() {
   const { token } = useSession();
   const [openNeeds, setOpenNeeds] = useState<number | undefined>();
   const [needsFailed, setNeedsFailed] = useState(false);
+  const [guidePlaying, setGuidePlaying] = useState(false);
 
   // Load the owner's active needs for the dashboard count.
   const loadNeeds = useCallback(async () => {
@@ -35,7 +37,7 @@ export default function OwnerDashboard() {
 
   return (
     <TabScreen title={t('dashboard.homeOwner')} actions={<BellButton />}>
-      <DashboardVideo />
+      <DashboardVideo pausePlayback={guidePlaying} />
       {needsFailed ? (
         <View style={{ gap: space.sm }}>
           <Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text>
@@ -43,6 +45,7 @@ export default function OwnerDashboard() {
         </View>
       ) : null}
       <DashboardSummary role="owner" openNeeds={openNeeds} />
+      <OwnerHomeExplainerClip onPlaybackChange={setGuidePlaying} />
     </TabScreen>
   );
 }
