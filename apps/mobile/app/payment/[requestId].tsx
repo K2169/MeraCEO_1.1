@@ -31,12 +31,12 @@ export default function PaymentScreen() {
     try {
       const result = await api.getRequests(token);
       const found = result.requests.find((request) => request.id === requestId);
-      if (!found || found.status !== 'accepted' || !found.payment.enabled) {
+      if (!found || found.status !== 'accepted' || !found.payment?.enabled) {
         setError(t('payment.unavailable'));
         return;
       }
       setItem(found);
-      const paymentStatus = await api.getPaymentStatus(token, found.id).catch(() => ({ paymentStatus: found.payment.status }));
+      const paymentStatus = await api.getPaymentStatus(token, found.id).catch(() => ({ paymentStatus: found.payment?.status ?? 'not_started' }));
       setPaid(paymentStatus.paymentStatus === 'paid');
     } catch {
       setError(t('payment.loadFailed'));
@@ -75,7 +75,7 @@ export default function PaymentScreen() {
       });
       if (verified.paymentStatus === 'paid') {
         setPaid(true);
-        setItem((current) => current ? { ...current, payment: { ...current.payment, status: 'paid' } } : current);
+        setItem((current) => current ? { ...current, payment: { enabled: true, status: 'paid', amountPaise: current.payment?.amountPaise ?? null, currency: 'INR' } } : current);
       } else {
         setError(t('payment.pending'));
       }
@@ -87,7 +87,7 @@ export default function PaymentScreen() {
     }
   };
 
-  const amount = item?.payment.amountPaise;
+  const amount = item?.payment?.amountPaise;
   return (
     <TabScreen title={t('payment.title')} back footer={
       paid ? <Button label={t('payment.done')} onPress={() => router.replace('/dashboard/owner/consultations')} />

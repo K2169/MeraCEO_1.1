@@ -41,6 +41,7 @@ export function RequestCard({
   const [picking, setPicking] = useState(false);
   const waiting = item.status === 'pending';
   const accepted = item.status === 'accepted';
+  const payment = item.payment;
   const canAnswer = viewer === 'professional' && waiting;
   const canCancel = waiting || accepted;
   // The consultation can be marked completed once its planned start has passed.
@@ -96,7 +97,7 @@ export function RequestCard({
         </View>
       ) : null}
 
-      {accepted && viewer === 'owner' && item.payment.enabled && item.payment.status !== 'paid' ? (
+      {accepted && viewer === 'owner' && payment?.enabled && payment.status !== 'paid' ? (
         <Button
           label={t('payment.payTestFee')}
           small
@@ -104,13 +105,13 @@ export function RequestCard({
           onPress={() => router.push(`/payment/${item.id}` as Href)}
         />
       ) : null}
-      {accepted && item.payment.status === 'paid' ? (
+      {accepted && payment?.status === 'paid' ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, backgroundColor: colors.greenSoft, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm }}>
           <Icon name="checkmark-circle-outline" size={17} color={colors.accentText} />
           <Text style={[type.caption, { color: colors.accentText }]}>{t('payment.paid')}</Text>
         </View>
       ) : null}
-      {accepted && viewer === 'professional' && item.payment.status !== 'paid' ? (
+      {accepted && viewer === 'professional' && payment?.enabled && payment.status !== 'paid' ? (
         <Text style={[type.caption, { color: colors.muted }]}>{t('payment.awaiting')}</Text>
       ) : null}
 

@@ -126,7 +126,8 @@ export interface ProfessionalProfile {
 export interface RequestItem {
   id: string;
   status: RequestStatus;
-  payment: {
+  // Optional so older API responses and cached request snapshots remain renderable.
+  payment?: {
     enabled: boolean;
     status: 'not_started' | 'creating' | 'pending' | 'paid';
     amountPaise: number | null;
