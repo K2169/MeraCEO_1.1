@@ -1,7 +1,7 @@
 import {
-  Award, Bell, Bookmark, Briefcase, Building2, Calendar, Camera, Check, ChevronDown, ChevronRight, CircleCheck, CircleMinus, House,
+  Award, Bell, Bookmark, Briefcase, Building2, Calendar, Camera, Check, ChevronDown, ChevronRight, CircleCheck, CircleMinus, House, Volume2, VolumeX,
   CircleUser, CircleX, CloudUpload, Compass, Download, Eye, EyeOff, GraduationCap, Image, Info, Lock, LogOut, MapPin, Mail, ArrowLeft, Video, Mic, MicOff, RefreshCw,
-  ArrowRight, Phone, Plus, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, Star, Store, Target, Trash2, TrendingUp, User, Users,
+  ArrowRight, Phone, Pause, Play, Plus, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, Star, Store, Target, Trash2, TrendingUp, User, Users,
 } from 'lucide-react-native';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import type { ComponentType } from 'react';
@@ -45,6 +45,8 @@ const ICONS = {
   'notifications-outline': Bell,
   'options-outline': SlidersHorizontal,
   'paper-plane-outline': Send,
+  pause: Pause,
+  play: Play,
   person: User,
   'person-circle-outline': CircleUser,
   'person-outline': User,
@@ -57,6 +59,8 @@ const ICONS = {
   target: Target,
   'trending-up': TrendingUp,
   'videocam-outline': Video,
+  'volume-high': Volume2,
+  'volume-mute': VolumeX,
   users: Users,
   search: Search,
   'search-outline': Search,

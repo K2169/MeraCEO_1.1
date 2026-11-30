@@ -9,6 +9,8 @@ export async function signInWithGoogle(): Promise<string | null> {
     configured = true;
   }
   await GoogleSignin.hasPlayServices();
+  // Forget the cached Google account so each tap opens account selection.
+  await GoogleSignin.signOut();
   const response = await GoogleSignin.signIn();
   if (!isSuccessResponse(response)) return null;
   const idToken = response.data.idToken;

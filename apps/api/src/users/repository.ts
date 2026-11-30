@@ -21,6 +21,7 @@ export interface UserRecord {
   dateOfBirth: string | null;
   createdAt: Date;
   lastSignInAt: Date;
+  demo?: boolean;
 }
 
 // Thrown when someone tries to set a role a second time.
@@ -32,6 +33,7 @@ export class RoleAlreadySetError extends Error {
 
 export interface UserRepository {
   upsertFromGoogle(identity: GoogleIdentity, now?: Date): Promise<UserRecord>;
+  upsertDemo(role: Role, now?: Date): Promise<UserRecord>;
   findById(id: string): Promise<UserRecord | null>;
   findByVerifiedEmail(email: string): Promise<UserRecord | null>;
   setPassword(id: string, email: string, passwordHash: string): Promise<boolean>;
@@ -76,6 +78,22 @@ export class MongoUserRepository implements UserRepository {
     );
     if (!result) throw new Error('user upsert returned no document');
     return result;
+  }
+
+  async upsertDemo(role: Role, now = new Date()): Promise<UserRecord> {
+    const sub = `meraceo-demo-${role}-v1`;
+    const email = `demo-${role}@demo.meraceo.test`;
+    const name = role === 'owner' ? 'Asha Sharma (Demo)' : 'Ravi Menon (Demo)';
+    const user = await this.users.findOneAndUpdate(
+      { googleSub: sub },
+      {
+        $set: { email, emailVerified: true, name, role, ageConfirmed: true, ageConfirmedAt: now, dateOfBirth: '1990-01-01', lastSignInAt: now, demo: true },
+        $setOnInsert: { id: randomUUID(), googleSub: sub, createdAt: now },
+      },
+      { upsert: true, returnDocument: 'after' },
+    );
+    if (!user) throw new Error('demo account upsert returned no document');
+    return user;
   }
 
   async findById(id: string): Promise<UserRecord | null> {
@@ -147,6 +165,25 @@ export class InMemoryUserRepository implements UserRepository {
     };
     this.byId.set(user.id, user);
     this.bySub.set(identity.sub, user.id);
+    return { ...user };
+  }
+
+  async upsertDemo(role: Role, now = new Date()): Promise<UserRecord> {
+    const sub = `meraceo-demo-${role}-v1`;
+    const existingId = this.bySub.get(sub);
+    const name = role === 'owner' ? 'Asha Sharma (Demo)' : 'Ravi Menon (Demo)';
+    const email = `demo-${role}@demo.meraceo.test`;
+    if (existingId) {
+      const user = this.byId.get(existingId)!;
+      Object.assign(user, { email, emailVerified: true, name, role, ageConfirmed: true, ageConfirmedAt: now, dateOfBirth: '1990-01-01', lastSignInAt: now, demo: true });
+      return { ...user };
+    }
+    const user: UserRecord = {
+      id: randomUUID(), googleSub: sub, email, emailVerified: true, name, role,
+      ageConfirmed: true, ageConfirmedAt: now, dateOfBirth: '1990-01-01', createdAt: now, lastSignInAt: now, demo: true,
+    };
+    this.byId.set(user.id, user);
+    this.bySub.set(sub, user.id);
     return { ...user };
   }
 

@@ -10,6 +10,7 @@ import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
 import { DashboardSummary } from '@/features/dashboard/dashboard-summary';
+import { DashboardVideo } from '@/features/dashboard/dashboard-video';
 import { BellButton } from '@/features/notifications/bell-button';
 import { api } from '@/lib/api';
 import { t } from '@/i18n';
@@ -45,6 +46,7 @@ export default function ProfessionalDashboard() {
         <BellButton />
       </>
     }>
+      <DashboardVideo />
       {profileFailed ? (
         <Button variant="secondary" label={t('common.retry')} onPress={() => void loadProfile()} />
       ) : profileReady === false ? (

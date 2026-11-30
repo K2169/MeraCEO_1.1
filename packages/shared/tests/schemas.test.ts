@@ -85,6 +85,8 @@ describe('onboarding schemas', () => {
   it('requires structured availability and validates overlapping time windows for new registrations', () => {
     const registration = {
       ...pro,
+      displayName: 'Neha Mehta',
+      discreetMode: false,
       gender: 'prefer_not_to_say',
       days: ['mon'] as const,
       durationMinutes: 60,

@@ -1,4 +1,4 @@
-import { type Href, useFocusEffect, useRouter } from 'expo-router';
+import { type Href, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
@@ -26,6 +26,7 @@ export type RequestSection = 'requests' | 'consultations';
 export function RequestsScreen({ viewer, section }: { viewer: 'owner' | 'professional'; section: RequestSection }) {
   const { colors, space, type } = useTheme();
   const router = useRouter();
+  const { requestId: targetRequestId } = useLocalSearchParams<{ requestId?: string }>();
   const { token } = useSession();
   const { requests, busyId, error, loadError, loading, reload, act, schedule } = useRequests();
   // Owners manage their needs here too (PRD section 07, "Manage requests": needs, request status, replies).
@@ -48,6 +49,9 @@ export function RequestsScreen({ viewer, section }: { viewer: 'owner' | 'profess
         return (a.scheduledAt ?? '9').localeCompare(b.scheduledAt ?? '9');
       })
     : inSection;
+  // A notification links to this request while keeping the surrounding list context.
+  const targetRequest = targetRequestId ? shown.find((request) => request.id === targetRequestId) : undefined;
+  const visibleRequests = targetRequest ? [targetRequest] : shown;
 
   return (
     <TabScreen title={consultations ? t('consultations.title') : t('requests.title')} actions={
@@ -77,9 +81,9 @@ export function RequestsScreen({ viewer, section }: { viewer: 'owner' | 'profess
       ) : null}
       {loadError ? <View style={{ gap: space.md }}><Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text><Button label={t('common.retry')} onPress={() => void reload()} disabled={loading} /></View> : null}
       {loading && !requests ? <ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} /> : null}
-      {requests && shown.length > 0 ? (
+      {requests && visibleRequests.length > 0 ? (
         <View style={{ gap: space.md }}>
-          {shown.map((item) => (
+          {visibleRequests.map((item) => (
             <RequestCard key={item.id} item={item} viewer={viewer} busy={busyId === item.id} onAction={(action) => act(item.id, action)} onSchedule={(iso, proposalId) => schedule(item.id, iso, proposalId)} />
           ))}
           {error ? <Text style={[type.caption, { color: colors.danger }]}>{t('request.actionFailed')}</Text> : null}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { type Href, useRouter } from 'expo-router';
 
 import { Button } from '@/components/button';
 import { Icon } from '@/components/icon';
@@ -34,7 +35,8 @@ const ICONS = {
 // person can see which ones were new.
 export default function Notifications() {
   const { colors, radius, space, type } = useTheme();
-  const { token } = useSession();
+  const { token, user } = useSession();
+  const router = useRouter();
   const [items, setItems] = useState<AppNotification[] | null>(null);
 
   const [failed, setFailed] = useState(false);
@@ -71,19 +73,27 @@ export default function Notifications() {
           {items.map((n, index) => {
             const unreadNow = n.readAt === null;
             const kind = n.type.replace('request_', '').replace('consultation_', '') as 'received' | 'accepted' | 'declined' | 'cancelled' | 'scheduled' | 'completed';
+            const message = t(`notif.${kind}`, { actor: n.actorName });
+            const about = n.needTitle ? t('notif.about', { need: n.needTitle }) : '';
+            const destination = n.type === 'message_received'
+              ? `/messages/${n.requestId}`
+              : `/dashboard/${user?.role === 'professional' ? 'professional' : 'owner'}/${['request_accepted', 'consultation_scheduled', 'consultation_completed'].includes(n.type) ? 'consultations' : 'requests'}?requestId=${encodeURIComponent(n.requestId)}`;
             return (
-              <View
+              <Pressable
                 key={n.id}
-                style={{ flexDirection: 'row', gap: space.md, padding: space.lg, backgroundColor: unreadNow ? colors.blueSoft : colors.surface, borderBottomWidth: index === items.length - 1 ? 0 : 1, borderBottomColor: colors.border }}
+                accessibilityRole="button"
+                accessibilityLabel={[message, about, ago(n.createdAt)].filter(Boolean).join('. ')}
+                onPress={() => router.push(destination as Href)}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, minHeight: 64, backgroundColor: unreadNow ? colors.blueSoft : colors.surface, borderBottomWidth: index === items.length - 1 ? 0 : 1, borderBottomColor: colors.border, opacity: pressed ? 0.72 : 1 })}
               >
                 <Icon name={ICONS[n.type]} size={20} color={n.type === 'request_declined' ? colors.danger : colors.primary} />
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[type.body, { color: colors.text, fontFamily: unreadNow ? 'DMSans_700Bold' : 'DMSans_500Medium' }]}>{t(`notif.${kind}`, { actor: n.actorName })}</Text>
-                  {n.needTitle ? <Text style={[type.caption, { color: colors.muted, fontFamily: 'DMSans_400Regular' }]}>{t('notif.about', { need: n.needTitle })}</Text> : null}
+                  <Text style={[type.body, { color: colors.text, fontFamily: unreadNow ? 'DMSans_700Bold' : 'DMSans_500Medium' }]}>{message}</Text>
+                  {about ? <Text style={[type.caption, { color: colors.muted, fontFamily: 'DMSans_400Regular' }]}>{about}</Text> : null}
                   <Text style={[type.caption, { color: colors.muted, fontFamily: 'DMSans_500Medium' }]}>{ago(n.createdAt)}</Text>
                 </View>
                 {unreadNow ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary, marginTop: 6 }} /> : null}
-              </View>
+              </Pressable>
             );
           })}
         </View>

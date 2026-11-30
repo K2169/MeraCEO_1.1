@@ -6,6 +6,7 @@ import { Button } from '@/components/button';
 import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { DashboardSummary } from '@/features/dashboard/dashboard-summary';
+import { DashboardVideo } from '@/features/dashboard/dashboard-video';
 import { BellButton } from '@/features/notifications/bell-button';
 import { useSession } from '@/features/auth/session-provider';
 import { api } from '@/lib/api';
@@ -34,6 +35,7 @@ export default function OwnerDashboard() {
 
   return (
     <TabScreen title={t('dashboard.homeOwner')} actions={<BellButton />}>
+      <DashboardVideo />
       {needsFailed ? (
         <View style={{ gap: space.sm }}>
           <Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text>

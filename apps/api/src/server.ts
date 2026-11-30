@@ -43,6 +43,7 @@ await grievances.ensureIndexes();
 
 const app = buildApp({
   sessionSecret: config.sessionSecret,
+  demoLoginsEnabled: config.demoLoginsEnabled,
   verifyGoogle: createGoogleVerifier(config.googleAudiences),
   users,
   consents,

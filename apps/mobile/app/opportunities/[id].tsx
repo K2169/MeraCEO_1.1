@@ -7,6 +7,7 @@ import { Button } from '@/components/button';
 import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { placeLine } from '@/features/onboarding/wizard-utils';
+import { OpportunityShortlistButton } from '@/features/needs/opportunity-shortlist';
 import { ApiError, api, type OpportunityDetail } from '@/lib/api';
 import { useSession } from '@/features/auth/session-provider';
 import { t } from '@/i18n';
@@ -84,6 +85,7 @@ export default function OpportunityDetails() {
                 <Text style={[type.caption, { color: colors.muted }]}>{placeLine({ city: opportunity.business.city, state: opportunity.business.state ?? undefined, country: opportunity.business.country })}</Text>
               </View>
             </View>
+            <Text style={[type.caption, { color: colors.muted }]}>{t(`industry.${opportunity.business.industry}`)}</Text>
             <Text style={[type.title, { color: colors.text, marginTop: space.sm }]}>{opportunity.title}</Text>
             <View style={{ alignSelf: 'flex-start', backgroundColor: colors.greenSoft, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: space.xs }}>
               <Text style={[type.caption, { color: colors.accentText }]}>{t('match.percent', { score: opportunity.score })}</Text>
@@ -113,6 +115,7 @@ export default function OpportunityDetails() {
               {opportunity.reasons.map((reason) => <Text key={reason} style={[type.body, { color: colors.text }]}>• {reasonText(opportunity, reason)}</Text>)}
             </DetailSection>
           ) : null}
+          <OpportunityShortlistButton id={opportunity.id} />
         </>
       ) : (
         <View style={{ gap: space.md }}>

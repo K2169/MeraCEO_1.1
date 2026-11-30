@@ -35,7 +35,21 @@ function TabButton({ item, isFocused, ...rest }: { item: TabItem; isFocused?: bo
           ) : null}
         </View>
       </View>
-      <Text style={{ marginTop: 2, fontSize: 12, lineHeight: 16, color, fontFamily: isFocused ? 'DMSans_600SemiBold' : 'DMSans_500Medium', textAlign: 'center', flexShrink: 1 }}>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.9}
+        style={{
+          alignSelf: 'stretch',
+          marginTop: 2,
+          fontSize: 11,
+          lineHeight: 14,
+          color,
+          fontFamily: isFocused ? 'DMSans_600SemiBold' : 'DMSans_500Medium',
+          textAlign: 'center',
+          flexShrink: 1,
+        }}
+      >
         {item.label}
       </Text>
     </Pressable>

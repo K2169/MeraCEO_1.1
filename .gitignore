@@ -12,3 +12,6 @@ dist
 # Generated native projects (Continuous Native Generation): never commit
 /apps/mobile/android
 /apps/mobile/ios
+
+# Local source-of-truth PRD PDF
+/docs/reference/MeraCEO_Master_PRD_V3_Consolidated.pdf

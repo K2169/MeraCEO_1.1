@@ -192,6 +192,7 @@ function queryString(params: SearchParams): string {
 export interface AppNotification {
   id: string;
   type: 'request_received' | 'request_accepted' | 'request_declined' | 'request_cancelled' | 'consultation_scheduled' | 'consultation_completed' | 'message_received';
+  requestId: string;
   actorName: string;
   needTitle: string;
   createdAt: string;
@@ -240,6 +241,8 @@ export interface SignInResult {
 // Every API call the app makes, in one place (sign in, me, age, role, profile, consent).
 export const api = {
   signInWithGoogleToken: (idToken: string) => request<SignInResult>('POST', '/auth/google', { body: { idToken } }),
+  signInWithDemo: (role: Role) => request<SignInResult>('POST', '/auth/demo', { body: { role } }),
+  getDemoLoginAvailability: () => request<{ enabled: boolean }>('GET', '/auth/demo/status'),
   signInWithPassword: (identifier: string, password: string) => request<SignInResult>('POST', '/auth/password', { body: { identifier, password } }),
   setPassword: (token: string, password: string) => request<{ saved: boolean }>('PUT', '/me/password', { token, body: { password } }),
   getMe: (token: string, signal?: AbortSignal) => request<Me>('GET', '/me', { token, signal }),

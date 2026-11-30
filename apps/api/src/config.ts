@@ -3,6 +3,8 @@ import { z } from 'zod';
 // All server secrets are read here and nowhere else. Never log this object.
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
+  APP_ENV: z.enum(['development', 'staging', 'production']).optional(),
+  ENABLE_DEMO_LOGINS: z.enum(['true', 'false']).default('false'),
   MONGODB_URI: z.string().startsWith('mongodb'),
   MONGODB_DB: z.string().min(1).default('meraceo_dev'),
   SESSION_JWT_SECRET: z.string().min(32, 'SESSION_JWT_SECRET must be at least 32 characters'),
@@ -21,6 +23,8 @@ const envSchema = z.object({
 
 export interface Config {
   port: number;
+  environment: 'development' | 'staging' | 'production';
+  demoLoginsEnabled: boolean;
   mongo: { uri: string; db: string };
   sessionSecret: string;
   googleAudiences: string[];
@@ -40,6 +44,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = parsed.data;
   return {
     port: e.PORT,
+    environment: e.APP_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development'),
+    demoLoginsEnabled:
+      (e.APP_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development')) === 'development'
+      || ((e.APP_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development')) === 'staging' && e.ENABLE_DEMO_LOGINS === 'true'),
     mongo: { uri: e.MONGODB_URI, db: e.MONGODB_DB },
     sessionSecret: e.SESSION_JWT_SECRET,
     // Web is the audience for tokens from the app; Android IDs are accepted for completeness.

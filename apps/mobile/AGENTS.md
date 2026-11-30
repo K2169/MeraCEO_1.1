@@ -1,5 +1,10 @@
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
+## Product requirements
+
+- Before changing or describing a mobile screen or user flow, check the relevant pages in `../../docs/reference/MeraCEO_Master_PRD_V3_Consolidated.pdf` (repository-root path: `docs/reference/MeraCEO_Master_PRD_V3_Consolidated.pdf`). Keep Release A scope aligned with `../../docs/DECISIONS.md`; later full-product designs do not automatically expand the MVP.
+- The PRD PDF is intentionally gitignored and may be missing in other checkouts. If it is unavailable, use the committed project docs and state that the PDF could not be checked.
+
 ## Expo has changed — do not trust your training data
 
 Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:

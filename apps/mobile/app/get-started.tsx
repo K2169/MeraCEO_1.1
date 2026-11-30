@@ -12,7 +12,9 @@ import { useReduceMotion } from '@/components/use-reduce-motion';
 import { SELECT_FADE_MS, useSelectFade } from '@/components/use-select-fade';
 import { useTheme } from '@/components/use-theme';
 import { progress } from '@/features/auth/progress-store';
+import { useSession } from '@/features/auth/session-provider';
 import { t } from '@/i18n';
+import { api } from '@/lib/api';
 
 const roleFade = FadeIn.duration(SELECT_FADE_MS).reduceMotion(ReduceMotion.System);
 
@@ -34,6 +36,7 @@ const benefitIcons: Record<Role, readonly IconName[]> = {
 export default function GetStarted() {
   const { colors, radius, space, type } = useTheme();
   const router = useRouter();
+  const { startSession } = useSession();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const { fontScale } = useWindowDimensions();
@@ -43,6 +46,7 @@ export default function GetStarted() {
   const professionalSelection = useSelectFade(role === 'professional');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [demoEnabled, setDemoEnabled] = useState(false);
 
   // Restore the most recent role selection.
   useEffect(() => {
@@ -50,6 +54,16 @@ export default function GetStarted() {
     void progress.getIntendedRole().then((saved) => {
       if (active && saved) setRole(saved);
     }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api.getDemoLoginAvailability().then(({ enabled }) => {
+      if (active) setDemoEnabled(enabled);
+    }).catch(() => {
+      if (active) setDemoEnabled(false);
+    });
     return () => { active = false; };
   }, []);
 
@@ -61,6 +75,22 @@ export default function GetStarted() {
     try {
       await progress.setIntendedRole(role);
       router.push({ pathname: '/sign-in', params: { intent } } as Href);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enterDemo() {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await progress.setIntendedRole(role);
+      const { sessionToken } = await api.signInWithDemo(role);
+      await startSession(sessionToken);
+      router.replace('/' as Href);
     } catch {
       setFailed(true);
     } finally {
@@ -211,6 +241,20 @@ export default function GetStarted() {
               disabled={busy}
               onPress={() => void enter('login')}
             />
+            {demoEnabled ? (
+              <View style={{ gap: space.xs }}>
+                <Button
+                  tone={actionTone}
+                  label={t('welcome.tryDemo').replace('{role}', t(`role.${role}`))}
+                  variant="secondary"
+                  pill
+                  minHeight={48}
+                  disabled={busy}
+                  onPress={() => void enterDemo()}
+                />
+                <Text style={[type.footnote, { color: colors.muted, textAlign: 'center' }]}>{t('welcome.demoNote')}</Text>
+              </View>
+            ) : null}
             {failed ? <Text accessibilityRole="alert" style={[type.caption, { color: colors.danger }]}>{t('common.genericError')}</Text> : null}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: 'auto' }}>

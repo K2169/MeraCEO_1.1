@@ -47,6 +47,7 @@ const agoraToken = createRequire(import.meta.url)('agora-token') as typeof impor
 
 export interface AppDeps {
   sessionSecret: string;
+  demoLoginsEnabled?: boolean;
   verifyGoogle: GoogleVerifier;
   users: UserRepository;
   consents: ConsentRepository;
@@ -81,6 +82,7 @@ const presignBody = z.object({
 });
 const actionBody = z.object({ action: z.enum(['accept', 'decline', 'cancel', 'complete']) });
 const messageBody = z.object({ body: z.string().trim().min(1).max(2000) });
+const demoLoginBody = z.object({ role: z.enum(['owner', 'professional']) });
 const scheduleBody = z.object({ startsAt: z.string().datetime(), proposalId: z.string().uuid().optional() });
 // Search and filters for the Discover tab and the opportunity feed. Every part is optional.
 const searchQuery = z.object({
@@ -99,6 +101,30 @@ const searchQuery = z.object({
 });
 // True when every word typed appears somewhere in the text (case does not matter).
 const matchesText = (text: string, query: string) => query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.toLowerCase().includes(word));
+
+const demoProfiles = {
+  owner: {
+    businessName: 'Sharma Textiles (Demo)', industry: 'textiles', businessType: 'partnership', registrationType: 'unregistered',
+    description: 'A fictional textile business used to explore the MeraCEO demo.', country: 'India', state: 'Gujarat', city: 'Surat',
+    revenue: '10_50_lakh', teamSize: '2_10', ownerName: 'Asha Sharma', gender: 'prefer_not_to_say', designation: 'Co-founder',
+    yearsInBusiness: 6, needTitle: 'Improve our online store', challenge: 'We want to reach more customers online but need help choosing the right channels and improving conversion.',
+    needTimeline: 'Within the next 3 months', goals: 'Build a practical online growth plan for the next quarter.', needExpertise: ['marketing', 'sales'],
+    supportBudgets: [{ expertise: 'marketing', budget: '5000_25000' }, { expertise: 'sales', budget: '5000_25000' }], budgetBand: 'mid', preferredFormat: 'online',
+  },
+  professional: {
+    name: 'Ravi Menon (Demo)', gender: 'prefer_not_to_say', country: 'India', state: 'Karnataka', city: 'Bengaluru',
+    headline: 'Helps small businesses grow online', designation: 'Growth Advisor', company: 'Demo Advisory', yearsExperience: 8,
+    employmentType: 'independent', industry: 'retail', experience: 'A fictional advisor profile for exploring discovery and consultation flows.',
+    qualification: 'bcom', skills: ['Digital marketing', 'Sales planning'], expertise: ['marketing', 'sales'], industriesAdvised: ['retail', 'textiles'],
+    feeBand: 'mid', formats: ['online', 'phone'], engagementType: 'both', days: ['mon', 'wed', 'fri'],
+    durationMinutes: 60, timezone: 'Asia/Kolkata', availabilityWindows: [
+      { id: 'demo-mon-morning', day: 'mon', startTime: '10:00', endTime: '13:00' },
+      { id: 'demo-wed-afternoon', day: 'wed', startTime: '14:00', endTime: '17:00' },
+      { id: 'demo-fri-morning', day: 'fri', startTime: '10:00', endTime: '13:00' },
+    ],
+    disclaimerAccepted: true, termsAccepted: true,
+  },
+} satisfies Record<'owner' | 'professional', Record<string, unknown>>;
 
 function publicNeed(need: NeedRecord): Omit<NeedRecord, 'dedupeKey'> {
   const result = { ...need };
@@ -260,6 +286,57 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       throw err;
     }
   });
+
+  app.get('/auth/demo/status', async () => ({ enabled: deps.demoLoginsEnabled === true }));
+
+  // Demo accounts are fictional and can only be reached when explicitly enabled for development/staging.
+  if (deps.demoLoginsEnabled === true) {
+    const demoLoginAttempts = new Map<string, ThrottleBucket>();
+    app.post('/auth/demo', async (req, reply) => {
+      if (!consumePasswordAttempt(demoLoginAttempts, req.ip, Date.now())) return reply.code(429).send({ error: 'demo_login_limited' });
+      const body = demoLoginBody.safeParse(req.body);
+      if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
+
+      const demoOwner = await deps.users.upsertDemo('owner');
+      const demoProfessional = await deps.users.upsertDemo('professional');
+      if (!await deps.profiles.findByUserId(demoOwner.id)) await deps.profiles.save(demoOwner.id, 'owner', demoProfiles.owner);
+      const demoProfessionalProfile = await deps.profiles.findByUserId(demoProfessional.id);
+      if (!demoProfessionalProfile) {
+        await deps.profiles.save(demoProfessional.id, 'professional', demoProfiles.professional);
+      } else {
+        // Older demo profiles predate scheduled consultations. Backfill only missing
+        // availability so any schedule a tester already configured remains intact.
+        const data = demoProfessionalProfile.data;
+        const windows = Array.isArray(data.availabilityWindows) && data.availabilityWindows.length > 0
+          ? data.availabilityWindows
+          : demoProfiles.professional.availabilityWindows;
+        const durationMinutes = typeof data.durationMinutes === 'number' ? data.durationMinutes : demoProfiles.professional.durationMinutes;
+        const timezone = typeof data.timezone === 'string' ? data.timezone : demoProfiles.professional.timezone;
+        if (windows !== data.availabilityWindows || durationMinutes !== data.durationMinutes || timezone !== data.timezone) {
+          await deps.profiles.save(demoProfessional.id, 'professional', { ...data, availabilityWindows: windows, durationMinutes, timezone });
+        }
+      }
+
+      // The owner account starts with one need so both demo roles have something to explore.
+      if ((await deps.needs.listByOwner(demoOwner.id)).length === 0) {
+        try {
+          await deps.needs.create(demoOwner.id, {
+            title: 'Improve our online store',
+            challenge: 'We want to reach more customers online but need help choosing the right channels and improving conversion.',
+            timeline: 'Within the next 3 months',
+            goals: 'Build a practical online growth plan for the next quarter.',
+            expertise: ['marketing', 'sales'], industry: 'textiles', budgetBand: 'mid', format: 'online',
+          });
+        } catch (error) {
+          if (!(error instanceof DuplicateNeedError)) throw error;
+        }
+      }
+
+      const user = body.data.role === 'owner' ? demoOwner : demoProfessional;
+      const sessionToken = await issueSessionToken(user.id, deps.sessionSecret);
+      return { sessionToken, user: await publicUser(user) };
+    });
+  }
 
   // Password login is available only for an email verified through Google. Return the same
   // response for unknown accounts and bad passwords; throttle repeated guesses per source IP.

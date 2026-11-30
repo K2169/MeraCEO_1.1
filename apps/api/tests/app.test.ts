@@ -60,7 +60,7 @@ const payload: Partial<TokenPayload> = {
   name: 'Test Person',
 };
 
-function makeApp() {
+function makeApp(options: { demoLoginsEnabled?: boolean } = {}) {
   const users = new InMemoryUserRepository();
   const consents = new InMemoryConsentRepository();
   const profiles = new InMemoryProfileRepository();
@@ -84,6 +84,7 @@ function makeApp() {
       notifications,
       saved,
       storage,
+      demoLoginsEnabled: options.demoLoginsEnabled,
     },
     { logger: false },
   );
@@ -125,6 +126,30 @@ describe('API routes', () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true });
+  });
+
+  it('demo professional has schedulable availability, including on existing demo profiles', async () => {
+    const demoCtx = makeApp({ demoLoginsEnabled: true });
+    try {
+      const existingPro = await demoCtx.users.upsertDemo('professional');
+      await demoCtx.profiles.save(existingPro.id, 'professional', {
+        name: 'Ravi Menon (Demo)',
+        days: ['mon', 'wed', 'fri'],
+      });
+
+      const login = await demoCtx.app.inject({ method: 'POST', url: '/auth/demo', payload: { role: 'professional' } });
+      expect(login.statusCode).toBe(200);
+      const profile = await demoCtx.profiles.findByUserId(existingPro.id);
+      expect(profile?.data).toMatchObject({
+        durationMinutes: 60,
+        timezone: 'Asia/Kolkata',
+        availabilityWindows: expect.arrayContaining([
+          expect.objectContaining({ day: 'mon', startTime: '10:00', endTime: '13:00' }),
+        ]),
+      });
+    } finally {
+      await demoCtx.app.close();
+    }
   });
 
   it('POST /auth/google returns a session and the signed-in account email', async () => {
@@ -545,8 +570,8 @@ describe('API routes', () => {
     expect((await ctx.app.inject({ method: 'POST', url: '/me/needs', payload: {} })).statusCode).toBe(401);
   });
 
-  it('matches only show approved professionals, ranked, without contact details', async () => {
-    // A professional saves a profile. They wait for review, so no matches yet.
+  it('shows auto-approved professionals in ranked matches without contact details', async () => {
+    // New professional profiles are immediately visible unless a reviewer hides them.
     const { sessionToken: proToken, user: proUser } = await signIn(ctx.app);
     await ctx.app.inject({ method: 'POST', url: '/me/age', headers: bearer(proToken), payload: { dateOfBirth: '2000-01-02' } });
     await ctx.app.inject({ method: 'POST', url: '/me/role', headers: bearer(proToken), payload: { role: 'professional' } });
@@ -565,10 +590,7 @@ describe('API routes', () => {
     });
     const needId = (await ctx.app.inject({ method: 'GET', url: '/me/needs', headers: bearer(ownerToken) })).json().needs[0].id;
 
-    const before = await ctx.app.inject({ method: 'GET', url: `/me/needs/${needId}/matches`, headers: bearer(ownerToken) });
-    expect(before.json().matches).toEqual([]);
-
-    ctx.profiles.approve(proUser.id);
+    expect((await ctx.profiles.findByUserId(proUser.id))?.moderation).toBe('approved');
     const after = await ctx.app.inject({ method: 'GET', url: `/me/needs/${needId}/matches`, headers: bearer(ownerToken) });
     expect(after.statusCode).toBe(200);
     const [match] = after.json().matches;
