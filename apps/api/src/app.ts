@@ -42,6 +42,8 @@ import type { GrievanceRepository } from './grievances/repository.js';
 import { registerGrievanceRoutes } from './grievances/routes.js';
 import type { CallRecord, CallRepository, CallStatus } from './calls/repository.js';
 import type { MessageRepository } from './messages/repository.js';
+import type { PaymentRepository } from './payments/repository.js';
+import type { RazorpayGateway } from './payments/razorpay.js';
 
 // agora-token is CommonJS; load it with Node's interop helper instead of synthetic ESM named imports.
 const agoraToken = createRequire(import.meta.url)('agora-token') as typeof import('agora-token');
@@ -64,6 +66,9 @@ export interface AppDeps {
   storage: Storage;
   grievances?: GrievanceRepository;
   supportEmail?: string;
+  payments?: PaymentRepository;
+  razorpayTest?: { keyId: string; amountPaise: number } | null;
+  razorpayClient?: RazorpayGateway;
 }
 
 // Version of the privacy notice the app shows. Bump it when W3-06 approves new wording.
@@ -86,6 +91,11 @@ const actionBody = z.object({ action: z.enum(['accept', 'decline', 'cancel', 'co
 const messageBody = z.object({ body: z.string().trim().min(1).max(2000) });
 const demoLoginBody = z.object({ role: z.enum(['owner', 'professional']) });
 const scheduleBody = z.object({ startsAt: z.string().datetime(), proposalId: z.string().uuid().optional() });
+const paymentVerificationBody = z.object({
+  razorpay_order_id: z.string().min(8).max(64),
+  razorpay_payment_id: z.string().min(8).max(64),
+  razorpay_signature: z.string().regex(/^[a-f\d]{64}$/i),
+});
 // Search and filters for the Discover tab and the opportunity feed. Every part is optional.
 const searchQuery = z.object({
   q: z.string().trim().max(80).optional(),
@@ -474,6 +484,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
     await deps.requests.deleteForUser(user.id);
+    await deps.payments?.deleteForUser(user.id);
     await deps.messages.deleteForUser(user.id);
     await deps.calls?.deleteForUser(user.id);
     await deps.notifications.deleteForUser(user.id);
@@ -935,7 +946,14 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       timezone: pro?.timezone ?? null,
       availabilityWindows: pro?.availabilityWindows?.map(({ day, startTime, endTime }) => ({ day, startTime, endTime })) ?? [],
     };
-    const base = { id: request.id, status: request.status, note: request.note ?? null, createdAt: request.createdAt, scheduledAt: request.scheduledAt ?? null, requestedSchedule: request.requestedSchedule ?? null, pendingSchedule: request.pendingSchedule ?? null, consultation };
+    const payment = await deps.payments?.findByRequestId(request.id);
+    const paymentSummary = {
+      enabled: request.status === 'accepted' && viewer === 'owner' && Boolean(deps.razorpayTest && deps.razorpayClient && deps.payments),
+      status: payment?.status ?? 'not_started',
+      amountPaise: payment?.amountPaise ?? deps.razorpayTest?.amountPaise ?? null,
+      currency: 'INR' as const,
+    };
+    const base = { id: request.id, status: request.status, note: request.note ?? null, createdAt: request.createdAt, scheduledAt: request.scheduledAt ?? null, requestedSchedule: request.requestedSchedule ?? null, pendingSchedule: request.pendingSchedule ?? null, consultation, payment: paymentSummary };
     if (viewer === 'owner') {
       const photoUrl = proProfile?.photoKey ? await deps.storage.readUrl(proProfile.photoKey) : null;
       return { ...base, need: { id: request.needId, title: need?.title ?? '' }, professional: { id: request.professionalId, name: pro ? professionalPublicName(pro) : '', headline: pro?.headline ?? '', photoUrl } };
@@ -1023,6 +1041,113 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     if (!user.role) return reply.code(403).send({ error: 'role_not_set' });
     const list = user.role === 'owner' ? await deps.requests.listByOwner(user.id) : await deps.requests.listByProfessional(user.id);
     return { requests: await Promise.all(list.map((r) => requestView(r, user.role!))) };
+  });
+
+  // Test-mode checkout is available only to the owner, after professional acceptance.
+  // The amount is server-configured; the client cannot choose or alter it.
+  app.post('/me/requests/:requestId/payment-order', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'owner') return reply.code(403).send({ error: 'owners_only' });
+    if (!deps.payments || !deps.razorpayTest || !deps.razorpayClient) return reply.code(503).send({ error: 'payments_unavailable' });
+    const { requestId } = req.params as { requestId: string };
+    const request = await deps.requests.findById(requestId);
+    if (!request || request.ownerId !== user.id) return reply.code(404).send({ error: 'request_not_found' });
+    if (request.status !== 'accepted') return reply.code(409).send({ error: 'request_not_accepted' });
+
+    let payment = await deps.payments.findByRequestId(request.id);
+    if (payment?.status === 'paid') return reply.code(409).send({ error: 'already_paid' });
+    if (!payment) {
+      const created = await deps.payments.createIfMissing({
+        requestId: request.id,
+        ownerId: request.ownerId,
+        professionalId: request.professionalId,
+        amountPaise: deps.razorpayTest.amountPaise,
+        currency: 'INR',
+      });
+      payment = created.payment;
+      if (!created.created && payment.status === 'creating') return reply.code(409).send({ error: 'payment_setup_in_progress' });
+    }
+
+    if (payment.orderId) {
+      return { keyId: deps.razorpayTest.keyId, orderId: payment.orderId, amount: payment.amountPaise, currency: payment.currency, paymentStatus: payment.status };
+    }
+
+    try {
+      const order = await deps.razorpayClient.createOrder({ amountPaise: payment.amountPaise, receipt: `mc_${request.id}` });
+      if (order.amount !== payment.amountPaise || order.currency !== 'INR') throw new Error('razorpay_order_mismatch');
+      const saved = await deps.payments.setOrder(request.id, order.id);
+      if (!saved) return reply.code(409).send({ error: 'payment_setup_in_progress' });
+      return reply.code(201).send({ keyId: deps.razorpayTest.keyId, orderId: order.id, amount: saved.amountPaise, currency: saved.currency, paymentStatus: saved.status });
+    } catch {
+      await deps.payments.removeCreating(request.id);
+      return reply.code(502).send({ error: 'payment_provider_unavailable' });
+    }
+  });
+
+  // A checkout callback is only a claim. Verify its HMAC and fetch payment status from Razorpay
+  // before saving the separate payment state as paid.
+  app.post('/me/requests/:requestId/payment-verify', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'owner') return reply.code(403).send({ error: 'owners_only' });
+    if (!deps.payments || !deps.razorpayClient) return reply.code(503).send({ error: 'payments_unavailable' });
+    const body = paymentVerificationBody.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_payment_response' });
+    const { requestId } = req.params as { requestId: string };
+    const request = await deps.requests.findById(requestId);
+    if (!request || request.ownerId !== user.id) return reply.code(404).send({ error: 'request_not_found' });
+    if (request.status !== 'accepted') return reply.code(409).send({ error: 'request_not_accepted' });
+    const payment = await deps.payments.findByRequestId(request.id);
+    if (!payment || payment.status === 'creating' || payment.orderId !== body.data.razorpay_order_id) return reply.code(409).send({ error: 'payment_order_mismatch' });
+    if (payment.status === 'paid') return { paymentStatus: 'paid' as const, paidAt: payment.paidAt };
+    if (!deps.razorpayClient.verifyCheckoutSignature(body.data.razorpay_order_id, body.data.razorpay_payment_id, body.data.razorpay_signature)) {
+      return reply.code(400).send({ error: 'payment_signature_invalid' });
+    }
+    try {
+      const providerPayment = await deps.razorpayClient.getPayment(body.data.razorpay_payment_id);
+      if (providerPayment.order_id !== payment.orderId || providerPayment.amount !== payment.amountPaise || providerPayment.currency !== payment.currency) {
+        return reply.code(400).send({ error: 'payment_details_mismatch' });
+      }
+      if (providerPayment.status !== 'captured' || providerPayment.captured !== true) {
+        return { paymentStatus: 'pending' as const };
+      }
+      const saved = await deps.payments.markPaid(request.id, payment.orderId, providerPayment.id);
+      if (!saved) return reply.code(409).send({ error: 'payment_state_changed' });
+      if (saved.transitioned) await notify(request, request.professionalId, user.id, 'payment_confirmed').catch(() => undefined);
+      return { paymentStatus: 'paid' as const, paidAt: saved.payment.paidAt };
+    } catch {
+      return reply.code(502).send({ error: 'payment_verification_unavailable' });
+    }
+  });
+
+  // Reconcile a checkout that returned to the app after it was backgrounded or closed.
+  app.get('/me/requests/:requestId/payment-status', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'owner') return reply.code(403).send({ error: 'owners_only' });
+    if (!deps.payments || !deps.razorpayClient) return reply.code(503).send({ error: 'payments_unavailable' });
+    const { requestId } = req.params as { requestId: string };
+    const request = await deps.requests.findById(requestId);
+    if (!request || request.ownerId !== user.id) return reply.code(404).send({ error: 'request_not_found' });
+    const payment = await deps.payments.findByRequestId(request.id);
+    if (!payment || !payment.orderId) return { paymentStatus: payment?.status ?? 'not_started' };
+    if (payment.status !== 'paid') {
+      try {
+        const captured = await deps.razorpayClient.getCapturedPaymentForOrder(payment.orderId);
+        if (captured && captured.amount === payment.amountPaise && captured.currency === payment.currency) {
+          const saved = await deps.payments.markPaid(request.id, payment.orderId, captured.id);
+          if (saved) {
+            if (saved.transitioned) await notify(request, request.professionalId, user.id, 'payment_confirmed').catch(() => undefined);
+            return { paymentStatus: 'paid' as const, paidAt: saved.payment.paidAt };
+          }
+        }
+      } catch {
+        return reply.code(502).send({ error: 'payment_status_unavailable' });
+      }
+    }
+    const current = await deps.payments.findByRequestId(request.id);
+    return { paymentStatus: current?.status ?? 'not_started' };
   });
 
   // Conversations are available to both roles only after their consultation request is accepted.
@@ -1224,6 +1349,14 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     // Only the two people on the request may see it. Anyone else gets "not found".
     const isParty = request && (request.ownerId === user.id || request.professionalId === user.id);
     if (!request || !isParty) return reply.code(404).send({ error: 'request_not_found' });
+    if (body.data.action === 'complete' && deps.razorpayTest && request.status === 'accepted') {
+      const payment = await deps.payments?.findByRequestId(request.id);
+      if (payment?.status !== 'paid') return reply.code(409).send({ error: 'payment_required' });
+    }
+    if (body.data.action === 'cancel' && request.status === 'accepted') {
+      const payment = await deps.payments?.findByRequestId(request.id);
+      if (payment?.status === 'paid') return reply.code(409).send({ error: 'refund_required' });
+    }
     const result = transitionRequest(request.status, body.data.action, { actor: user.role, now: new Date(), startsAt: request.scheduledAt ?? new Date(8640000000000000) });
     if (!result.ok) {
       const status = result.code === REQUEST_ERROR_CODES.forbidden ? 403 : 409;

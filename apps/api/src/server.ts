@@ -16,6 +16,8 @@ import { MongoGrievanceRepository } from './grievances/repository.js';
 import { MongoMessageRepository } from './messages/repository.js';
 import { MongoCallRepository } from './calls/repository.js';
 import { MongoOpportunityShortlistRepository } from './opportunity-shortlist/repository.js';
+import { MongoPaymentRepository } from './payments/repository.js';
+import { RazorpayTestClient } from './payments/razorpay.js';
 
 const config = loadConfig();
 const mongo = new MongoClient(config.mongo.uri);
@@ -43,6 +45,8 @@ const opportunityShortlist = new MongoOpportunityShortlistRepository(db);
 await opportunityShortlist.ensureIndexes();
 const grievances = new MongoGrievanceRepository(db);
 await grievances.ensureIndexes();
+const payments = new MongoPaymentRepository(db);
+await payments.ensureIndexes();
 
 const app = buildApp({
   sessionSecret: config.sessionSecret,
@@ -62,6 +66,9 @@ const app = buildApp({
   storage: new S3Storage(createS3Client(config.s3), config.s3.bucket),
   grievances,
   supportEmail: config.supportEmail,
+  payments,
+  razorpayTest: config.razorpayTest ? { keyId: config.razorpayTest.keyId, amountPaise: config.razorpayTest.amountPaise } : null,
+  razorpayClient: config.razorpayTest ? new RazorpayTestClient(config.razorpayTest.keyId, config.razorpayTest.keySecret) : undefined,
 });
 
 // Bind to all interfaces so the Android emulator can reach the host through 10.0.2.2.

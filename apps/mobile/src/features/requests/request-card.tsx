@@ -96,6 +96,24 @@ export function RequestCard({
         </View>
       ) : null}
 
+      {accepted && viewer === 'owner' && item.payment.enabled && item.payment.status !== 'paid' ? (
+        <Button
+          label={t('payment.payTestFee')}
+          small
+          disabled={busy}
+          onPress={() => router.push(`/payment/${item.id}` as Href)}
+        />
+      ) : null}
+      {accepted && item.payment.status === 'paid' ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, backgroundColor: colors.greenSoft, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm }}>
+          <Icon name="checkmark-circle-outline" size={17} color={colors.accentText} />
+          <Text style={[type.caption, { color: colors.accentText }]}>{t('payment.paid')}</Text>
+        </View>
+      ) : null}
+      {accepted && viewer === 'professional' && item.payment.status !== 'paid' ? (
+        <Text style={[type.caption, { color: colors.muted }]}>{t('payment.awaiting')}</Text>
+      ) : null}
+
       {accepted && item.pendingSchedule ? <View style={{ gap: space.sm }}>
         <Text style={[type.body, { color: colors.text }]}>{t('consult.proposedTime', { when: formatWhen(item.pendingSchedule.startsAt, item.consultation?.timezone) })}</Text>
         {item.pendingSchedule.proposedBy === viewer ? <Text style={[type.caption, { color: colors.muted }]}>{t('consult.awaitingConfirmation')}</Text> : <Button small label={t('consult.confirmTime')} disabled={busy} onPress={() => void onSchedule(item.pendingSchedule!.startsAt, item.pendingSchedule!.id)} />}

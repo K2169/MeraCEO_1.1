@@ -13,6 +13,8 @@ import { InMemoryOpportunityShortlistRepository } from '../src/opportunity-short
 import { InMemoryRequestRepository } from '../src/requests/repository.js';
 import { InMemoryGrievanceRepository } from '../src/grievances/repository.js';
 import { InMemoryMessageRepository } from '../src/messages/repository.js';
+import { InMemoryPaymentRepository } from '../src/payments/repository.js';
+import type { RazorpayGateway } from '../src/payments/razorpay.js';
 import { InMemoryNeedRepository } from '../src/needs/repository.js';
 import { buildUploadKey, UPLOAD_KINDS } from '../src/storage/presign.js';
 import type { Storage } from '../src/storage/storage.js';
@@ -20,6 +22,24 @@ import { InMemoryUserRepository } from '../src/users/repository.js';
 
 const SECRET = 'x'.repeat(40);
 const GOOD_TOKEN = 'good-token-value-1234567890';
+
+class FakeRazorpayGateway implements RazorpayGateway {
+  amount = 0;
+  captured = false;
+  async createOrder(input: { amountPaise: number }) {
+    this.amount = input.amountPaise;
+    return { id: 'order_test_123', amount: input.amountPaise, currency: 'INR', status: 'created' };
+  }
+  verifyCheckoutSignature(_orderId: string, _paymentId: string, signature: string) {
+    return signature === 'a'.repeat(64);
+  }
+  async getPayment(paymentId: string) {
+    return { id: paymentId, order_id: 'order_test_123', amount: this.amount, currency: 'INR', status: this.captured ? 'captured' : 'authorized', captured: this.captured };
+  }
+  async getCapturedPaymentForOrder(orderId: string) {
+    return this.captured && orderId === 'order_test_123' ? this.getPayment('pay_test_123') : null;
+  }
+}
 
 function googleClient(payload: Partial<TokenPayload>): OAuth2Client {
   return {
@@ -61,7 +81,7 @@ const payload: Partial<TokenPayload> = {
   name: 'Test Person',
 };
 
-function makeApp(options: { demoLoginsEnabled?: boolean } = {}) {
+function makeApp(options: { demoLoginsEnabled?: boolean; testPayments?: boolean } = {}) {
   const users = new InMemoryUserRepository();
   const consents = new InMemoryConsentRepository();
   const profiles = new InMemoryProfileRepository();
@@ -72,6 +92,8 @@ function makeApp(options: { demoLoginsEnabled?: boolean } = {}) {
   const notifications = new InMemoryNotificationRepository();
   const saved = new InMemorySavedRepository();
   const opportunityShortlist = new InMemoryOpportunityShortlistRepository();
+  const payments = options.testPayments ? new InMemoryPaymentRepository() : undefined;
+  const razorpayGateway = options.testPayments ? new FakeRazorpayGateway() : undefined;
   const app = buildApp(
     {
       grievances: new InMemoryGrievanceRepository(),
@@ -88,10 +110,13 @@ function makeApp(options: { demoLoginsEnabled?: boolean } = {}) {
       saved,
       storage,
       demoLoginsEnabled: options.demoLoginsEnabled,
+      payments,
+      razorpayTest: options.testPayments ? { keyId: 'rzp_test_example', amountPaise: 100 } : null,
+      razorpayClient: razorpayGateway,
     },
     { logger: false },
   );
-  return { app, users, consents, profiles, requests, messages, saved, storage };
+  return { app, users, consents, profiles, requests, messages, saved, storage, payments, razorpayGateway };
 }
 
 async function signIn(app: ReturnType<typeof makeApp>['app']) {
@@ -698,6 +723,36 @@ describe('API routes', () => {
     expect((await ctx.app.inject({ method: 'POST', url, headers: bearer(pro.token), payload: { action: 'decline' } })).statusCode).toBe(409);
     const cancelled = await ctx.app.inject({ method: 'POST', url, headers: bearer(owner.token), payload: { action: 'cancel' } });
     expect(cancelled.json().status).toBe('cancelled');
+  });
+
+  it('keeps checkout test-only, prices orders on the server, and confirms only captured Razorpay payments', async () => {
+    await ctx.app.close();
+    ctx = makeApp({ testPayments: true });
+    const { pro, owner, needId } = await requestSetup();
+    const requestId = (await ctx.app.inject({ method: 'POST', url: '/me/requests', headers: bearer(owner.token), payload: { needId, professionalId: pro.id, startsAt: requestSlot() } })).json().id as string;
+    const orderUrl = `/me/requests/${requestId}/payment-order`;
+    expect((await ctx.app.inject({ method: 'POST', url: orderUrl, headers: bearer(owner.token), payload: { amount: 999999 } })).statusCode).toBe(409);
+    await ctx.app.inject({ method: 'POST', url: `/me/requests/${requestId}/action`, headers: bearer(pro.token), payload: { action: 'accept' } });
+
+    const order = await ctx.app.inject({ method: 'POST', url: orderUrl, headers: bearer(owner.token), payload: { amount: 999999 } });
+    expect(order.statusCode).toBe(201);
+    expect(order.json()).toMatchObject({ keyId: 'rzp_test_example', orderId: 'order_test_123', amount: 100, currency: 'INR' });
+    expect((await ctx.app.inject({ method: 'POST', url: orderUrl, headers: bearer(pro.token), payload: {} })).statusCode).toBe(403);
+    expect((await ctx.app.inject({ method: 'POST', url: `/me/requests/${requestId}/action`, headers: bearer(owner.token), payload: { action: 'complete' } })).json()).toEqual({ error: 'payment_required' });
+
+    const verifyUrl = `/me/requests/${requestId}/payment-verify`;
+    const payload = { razorpay_order_id: 'order_test_123', razorpay_payment_id: 'pay_test_123', razorpay_signature: '0'.repeat(64) };
+    expect((await ctx.app.inject({ method: 'POST', url: verifyUrl, headers: bearer(owner.token), payload })).statusCode).toBe(400);
+    const gateway = ctx.razorpayGateway!;
+    gateway.captured = true;
+    const verified = await ctx.app.inject({ method: 'POST', url: verifyUrl, headers: bearer(owner.token), payload: { ...payload, razorpay_signature: 'a'.repeat(64) } });
+    expect(verified.statusCode).toBe(200);
+    expect(verified.json().paymentStatus).toBe('paid');
+    const proRequests = (await ctx.app.inject({ method: 'GET', url: '/me/requests', headers: bearer(pro.token) })).json().requests;
+    expect(proRequests[0].payment.status).toBe('paid');
+    const notifications = (await ctx.app.inject({ method: 'GET', url: '/me/notifications', headers: bearer(pro.token) })).json().notifications;
+    expect(notifications[0].type).toBe('payment_confirmed');
+    expect((await ctx.app.inject({ method: 'POST', url: `/me/requests/${requestId}/action`, headers: bearer(owner.token), payload: { action: 'cancel' } })).json()).toEqual({ error: 'refund_required' });
   });
 
   it('participants can exchange messages on an accepted request and unread state clears on read', async () => {

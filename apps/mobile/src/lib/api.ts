@@ -126,6 +126,12 @@ export interface ProfessionalProfile {
 export interface RequestItem {
   id: string;
   status: RequestStatus;
+  payment: {
+    enabled: boolean;
+    status: 'not_started' | 'creating' | 'pending' | 'paid';
+    amountPaise: number | null;
+    currency: 'INR';
+  };
   note: string | null;
   createdAt: string;
   pendingSchedule?: { id: string; startsAt: string; durationMinutes: number; proposedBy: 'owner' | 'professional' } | null;
@@ -139,6 +145,14 @@ export interface RequestItem {
   need: { id: string; title: string; challenge?: string; expertise?: string[]; budgetBand?: string; format?: string | null } | null;
   professional?: { id: string; name: string; headline: string; photoUrl: string | null };
   owner?: { name: string; businessName: string; industry: string; city: string; state: string | null; country: string; photoUrl: string | null };
+}
+
+export interface PaymentOrder {
+  keyId: string;
+  orderId: string;
+  amount: number;
+  currency: 'INR';
+  paymentStatus: 'creating' | 'pending' | 'paid';
 }
 
 // One open need as shown in a professional's opportunity feed.
@@ -198,7 +212,7 @@ function queryString(params: SearchParams): string {
 // One line in the notification list.
 export interface AppNotification {
   id: string;
-  type: 'request_received' | 'request_accepted' | 'request_declined' | 'request_cancelled' | 'consultation_scheduled' | 'consultation_completed' | 'message_received';
+  type: 'request_received' | 'request_accepted' | 'request_declined' | 'request_cancelled' | 'consultation_scheduled' | 'consultation_completed' | 'payment_confirmed' | 'message_received';
   requestId: string;
   actorName: string;
   needTitle: string;
@@ -286,6 +300,12 @@ export const api = {
     request<RequestItem>('POST', `/me/requests/${id}/schedule`, { token, body: { startsAt, proposalId } }),
   actOnRequest: (token: string, id: string, action: 'accept' | 'decline' | 'cancel' | 'complete') =>
     request<RequestItem>('POST', `/me/requests/${id}/action`, { token, body: { action } }),
+  createPaymentOrder: (token: string, requestId: string) =>
+    request<PaymentOrder>('POST', `/me/requests/${requestId}/payment-order`, { token, body: {} }),
+  verifyPayment: (token: string, requestId: string, response: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) =>
+    request<{ paymentStatus: 'pending' | 'paid'; paidAt?: string | null }>('POST', `/me/requests/${requestId}/payment-verify`, { token, body: response }),
+  getPaymentStatus: (token: string, requestId: string) =>
+    request<{ paymentStatus: 'not_started' | 'creating' | 'pending' | 'paid'; paidAt?: string | null }>('GET', `/me/requests/${requestId}/payment-status`, { token }),
   getOpportunities: (token: string, params: SearchParams = {}) =>
     request<{ opportunities: Opportunity[]; total: number; nextCursor: string | null; timelines: string[] }>('GET', `/me/opportunities${queryString(params)}`, { token }),
   getOpportunityShortlist: (token: string) => request<{ ids: string[] }>('GET', '/me/opportunity-shortlist', { token }),

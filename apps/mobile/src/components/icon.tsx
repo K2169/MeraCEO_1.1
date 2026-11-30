@@ -1,7 +1,7 @@
 import {
   Award, Bell, Bookmark, Briefcase, Building2, Calendar, Camera, Check, ChevronDown, ChevronRight, CircleCheck, CircleMinus, House, Volume2, VolumeX,
   CircleUser, CircleX, CloudUpload, Compass, Download, Eye, EyeOff, GraduationCap, Image, Info, Lock, LogOut, MapPin, Mail, ArrowLeft, Video, Mic, MicOff, RefreshCw,
-  ArrowRight, Phone, Pause, Play, Plus, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, Star, Store, Target, Trash2, TrendingUp, User, Users,
+  ArrowRight, Phone, Pause, Play, Plus, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, Star, Store, Target, Trash2, TrendingUp, User, Users, Circle,
 } from 'lucide-react-native';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import type { ComponentType } from 'react';
@@ -22,6 +22,7 @@ const ICONS = {
   checkmark: Check,
   'checkmark-circle': CircleCheck,
   'checkmark-circle-outline': CircleCheck,
+  'ellipse-outline': Circle,
   'chevron-down': ChevronDown,
   'chevron-forward': ChevronRight,
   'close-circle': CircleX,

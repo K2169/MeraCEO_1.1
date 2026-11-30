@@ -19,6 +19,9 @@ const envSchema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().min(1),
   AGORA_APP_ID: z.string().min(1).optional(),
   AGORA_APP_CERTIFICATE: z.string().min(1).optional(),
+  RAZORPAY_TEST_API_KEY: z.string().min(1).optional(),
+  RAZORPAY_TEST_SECRET: z.string().min(1).optional(),
+  RAZORPAY_TEST_AMOUNT_PAISE: z.coerce.number().int().positive().max(10_000_000).default(100),
 });
 
 export interface Config {
@@ -31,6 +34,7 @@ export interface Config {
   supportEmail: string;
   s3: { endpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
   agora: { appId: string; appCertificate: string } | null;
+  razorpayTest: { keyId: string; keySecret: string; amountPaise: number } | null;
 }
 
 // Reads and checks all server settings from the environment. Stops with a clear message if one is missing.
@@ -42,9 +46,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid or missing environment variables: ${keys}`);
   }
   const e = parsed.data;
+  const environment = e.APP_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development');
+  const hasRazorpayCredentials = Boolean(e.RAZORPAY_TEST_API_KEY || e.RAZORPAY_TEST_SECRET);
+  if (hasRazorpayCredentials && (!e.RAZORPAY_TEST_API_KEY || !e.RAZORPAY_TEST_SECRET)) {
+    throw new Error('Both RAZORPAY_TEST_API_KEY and RAZORPAY_TEST_SECRET are required together');
+  }
   return {
     port: e.PORT,
-    environment: e.APP_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development'),
+    environment,
     demoLoginsEnabled:
       (e.APP_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development')) === 'development'
       || ((e.APP_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development')) === 'staging' && e.ENABLE_DEMO_LOGINS === 'true'),
@@ -64,6 +73,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     agora: e.AGORA_APP_ID && e.AGORA_APP_CERTIFICATE
       ? { appId: e.AGORA_APP_ID, appCertificate: e.AGORA_APP_CERTIFICATE }
+      : null,
+    // Temporary test checkout is intentionally staging-only and rejects live Razorpay keys.
+    razorpayTest: environment === 'staging' && e.RAZORPAY_TEST_API_KEY?.startsWith('rzp_test_') && e.RAZORPAY_TEST_SECRET
+      ? { keyId: e.RAZORPAY_TEST_API_KEY, keySecret: e.RAZORPAY_TEST_SECRET, amountPaise: e.RAZORPAY_TEST_AMOUNT_PAISE }
       : null,
   };
 }

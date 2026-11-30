@@ -28,6 +28,7 @@ const ICONS = {
   request_cancelled: 'remove-circle-outline',
   consultation_scheduled: 'calendar-outline',
   consultation_completed: 'ribbon-outline',
+  payment_confirmed: 'checkmark-circle-outline',
   message_received: 'mail-unread-outline',
 } as const;
 
@@ -59,7 +60,7 @@ export default function Notifications() {
     } catch { setFailed(true); }
     finally { setLoading(false); }
   }, [token]);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void Promise.resolve().then(reload); }, [reload]);
 
   return (
     <TabScreen title={t('notif.title')} back>
@@ -77,7 +78,7 @@ export default function Notifications() {
             const about = n.needTitle ? t('notif.about', { need: n.needTitle }) : '';
             const destination = n.type === 'message_received'
               ? `/messages/${n.requestId}`
-              : `/dashboard/${user?.role === 'professional' ? 'professional' : 'owner'}/${['request_accepted', 'consultation_scheduled', 'consultation_completed'].includes(n.type) ? 'consultations' : 'requests'}?requestId=${encodeURIComponent(n.requestId)}`;
+              : `/dashboard/${user?.role === 'professional' ? 'professional' : 'owner'}/${['request_accepted', 'consultation_scheduled', 'consultation_completed', 'payment_confirmed'].includes(n.type) ? 'consultations' : 'requests'}?requestId=${encodeURIComponent(n.requestId)}`;
             return (
               <Pressable
                 key={n.id}
