@@ -121,22 +121,25 @@ function ExplainerClip({
         <VideoView
           player={player}
           style={StyleSheet.absoluteFill}
+          pointerEvents="none"
           contentFit="cover"
           nativeControls={false}
           surfaceType="textureView"
           accessible
           accessibilityLabel={description}
         />
-        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'flex-end', justifyContent: 'flex-end', padding: space.xs, zIndex: 1, elevation: 1 }]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t(isPlaying ? 'dashboard.clipPause' : 'dashboard.clipPlay')}
             accessibilityHint={t('dashboard.clipPlaybackHint')}
             accessibilityState={{ selected: isPlaying }}
             onPress={togglePlayback}
-            style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.primary, opacity: pressed ? 0.82 : 0.96 })}
+            style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.72 : 1 })}
           >
-            <Icon name={isPlaying ? 'pause' : 'play'} size={22} color={colors.primaryText} />
+            <View pointerEvents="none" style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.primary }}>
+              <Icon name={isPlaying ? 'pause' : 'play'} size={16} color={colors.primaryText} />
+            </View>
           </Pressable>
         </View>
       </View>
