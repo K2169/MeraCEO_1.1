@@ -9,6 +9,7 @@ import { InMemoryConsentRepository } from '../src/consent/repository.js';
 import { InMemoryProfileRepository } from '../src/profiles/repository.js';
 import { InMemoryNotificationRepository } from '../src/notifications/repository.js';
 import { InMemorySavedRepository } from '../src/saved/repository.js';
+import { InMemoryInterestRepository } from '../src/opportunity-interest/repository.js';
 import { InMemoryOpportunityShortlistRepository } from '../src/opportunity-shortlist/repository.js';
 import { InMemoryRequestRepository } from '../src/requests/repository.js';
 import { InMemoryGrievanceRepository } from '../src/grievances/repository.js';
@@ -105,6 +106,7 @@ function makeApp(options: { demoLoginsEnabled?: boolean; testPayments?: boolean 
       needs,
       requests,
       opportunityShortlist,
+      interests: new InMemoryInterestRepository(),
       messages,
       notifications,
       saved,
@@ -898,6 +900,46 @@ describe('API routes', () => {
 
     await ctx.app.inject({ method: 'POST', url: `/me/needs/${needId}/close`, headers: bearer(owner.token), payload: {} });
     expect((await ctx.app.inject({ method: 'GET', url, headers: bearer(pro.token) })).statusCode).toBe(404);
+  });
+
+  it('lets a professional send one proposal and opens chat only after the owner accepts it', async () => {
+    const { pro, owner, needId } = await requestSetup();
+    const stranger = await makeUser('other-interest-owner', 'owner');
+    const url = `/me/opportunities/${needId}/interest`;
+    const send = (token: string) => ctx.app.inject({
+      method: 'POST', url, headers: bearer(token), payload: { note: 'I can help with export planning.', proposedFeePaise: 250000 },
+    });
+    const list = (token: string) => ctx.app.inject({ method: 'GET', url: '/me/opportunity-interests', headers: bearer(token) });
+    expect((await list(owner.token)).json()).toEqual({ interests: [] });
+    const detail = await ctx.app.inject({ method: 'GET', url: `/me/opportunities/${needId}`, headers: bearer(pro.token) });
+    expect(detail.json().opportunity.interest).toBeNull();
+    expect((await send(owner.token)).statusCode).toBe(403);
+    const sent = await send(pro.token);
+    expect(sent.statusCode).toBe(201);
+    const { interest } = sent.json();
+    expect(interest).toMatchObject({ kind: 'interest', status: 'pending', scheduledAt: null, proposedFeePaise: 250000 });
+    expect((await send(pro.token)).json().interest.id).toBe(interest.id);
+    expect((await list(owner.token)).json().interests).toMatchObject([{ id: interest.id, status: 'pending' }]);
+    expect((await list(pro.token)).json().interests).toMatchObject([{ id: interest.id, status: 'pending' }]);
+    expect((await list(stranger.token)).json().interests).toEqual([]);
+    const messages = `/me/requests/${interest.id}/messages`;
+    expect((await ctx.app.inject({ method: 'GET', url: messages, headers: bearer(pro.token) })).statusCode).toBe(409);
+    const response = (token: string, action: string) => ctx.app.inject({
+      method: 'POST', url: `/me/opportunity-interests/${interest.id}/action`, headers: bearer(token), payload: { action },
+    });
+    expect((await response(pro.token, 'accept')).statusCode).toBe(403);
+    expect((await response(stranger.token, 'accept')).statusCode).toBe(404);
+    expect((await response(owner.token, 'accept')).json().interest.status).toBe('accepted');
+    expect((await response(owner.token, 'accept')).statusCode).toBe(200);
+    expect((await response(owner.token, 'decline')).statusCode).toBe(409);
+    expect((await ctx.app.inject({ method: 'GET', url: messages, headers: bearer(stranger.token) })).statusCode).toBe(404);
+    expect((await ctx.app.inject({ method: 'POST', url: messages, headers: bearer(pro.token), payload: { body: 'Happy to discuss your plans.' } })).statusCode).toBe(201);
+    const conversation = await ctx.app.inject({ method: 'GET', url: '/me/conversations', headers: bearer(owner.token) });
+    expect(conversation.json().conversations[0].request).toMatchObject({ id: interest.id, kind: 'interest', status: 'accepted' });
+    const consultations = await ctx.app.inject({ method: 'GET', url: '/me/requests', headers: bearer(owner.token) });
+    expect(consultations.json().requests).toEqual([]);
+    const notifications = await ctx.app.inject({ method: 'GET', url: '/me/notifications', headers: bearer(owner.token) });
+    expect(notifications.json().notifications.filter((row: { type: string }) => row.type === 'interest_received')).toHaveLength(1);
   });
 
   it('owners can retrieve, update, and close only their own open needs', async () => {

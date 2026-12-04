@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { Collection, Db } from 'mongodb';
 
-export type NotificationType = 'request_received' | 'request_accepted' | 'request_declined' | 'request_cancelled' | 'consultation_scheduled' | 'consultation_completed' | 'payment_confirmed' | 'message_received';
+export type NotificationType = 'request_received' | 'request_accepted' | 'request_declined' | 'request_cancelled' | 'consultation_scheduled' | 'consultation_completed' | 'payment_confirmed' | 'message_received' | 'interest_received' | 'interest_accepted' | 'interest_declined';
 
 // One message for one person, shown in the app's notification list. The names are stored on the record so
 // the list never needs to look other people up.
@@ -24,6 +24,7 @@ export interface NotificationRepository {
   // Newest first.
   listForUser(userId: string, limit?: number): Promise<NotificationRecord[]>;
   countUnread(userId: string): Promise<number>;
+  markRead(userId: string, id: string, now?: Date): Promise<void>;
   markAllRead(userId: string, now?: Date): Promise<void>;
   deleteForUser(userId: string): Promise<void>;
 }
@@ -54,6 +55,10 @@ export class MongoNotificationRepository implements NotificationRepository {
     return this.items.countDocuments({ userId, readAt: null });
   }
 
+  async markRead(userId: string, id: string, now = new Date()) {
+    await this.items.updateOne({ userId, id, readAt: null }, { $set: { readAt: now } });
+  }
+
   async markAllRead(userId: string, now = new Date()): Promise<void> {
     await this.items.updateMany({ userId, readAt: null }, { $set: { readAt: now } });
   }
@@ -79,6 +84,11 @@ export class InMemoryNotificationRepository implements NotificationRepository {
 
   async countUnread(userId: string): Promise<number> {
     return this.all.filter((n) => n.userId === userId && n.readAt === null).length;
+  }
+
+  async markRead(userId: string, id: string, now = new Date()) {
+    const item = this.all.find((row) => row.userId === userId && row.id === id && !row.readAt);
+    if (item) item.readAt = now;
   }
 
   async markAllRead(userId: string, now = new Date()): Promise<void> {

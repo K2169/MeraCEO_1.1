@@ -32,6 +32,7 @@ import type { NotificationRepository, NotificationType } from './notifications/r
 import type { SavedRepository } from './saved/repository.js';
 import { DuplicateNeedError, type NeedRecord, type NeedRepository } from './needs/repository.js';
 import { ActiveRequestExistsError, LegacyScheduleError, occupiedMinutes, SlotConflictError, type RequestRecord, type RequestRepository } from './requests/repository.js';
+import type { InterestRecord, InterestRepository } from './opportunity-interest/repository.js';
 import type { OpportunityShortlistRepository } from './opportunity-shortlist/repository.js';
 import type { ProfileRepository } from './profiles/repository.js';
 import { UPLOAD_KINDS } from './storage/presign.js';
@@ -48,6 +49,8 @@ import type { RazorpayGateway } from './payments/razorpay.js';
 // agora-token is CommonJS; load it with Node's interop helper instead of synthetic ESM named imports.
 const agoraToken = createRequire(import.meta.url)('agora-token') as typeof import('agora-token');
 
+type ConversationRecord = RequestRecord | (InterestRecord & { kind: 'interest' });
+
 export interface AppDeps {
   sessionSecret: string;
   demoLoginsEnabled?: boolean;
@@ -58,6 +61,7 @@ export interface AppDeps {
   needs: NeedRepository;
   requests: RequestRepository;
   opportunityShortlist: OpportunityShortlistRepository;
+  interests?: InterestRepository;
   messages: MessageRepository;
   calls?: CallRepository;
   agora?: { appId: string; appCertificate: string } | null;
@@ -88,6 +92,8 @@ const presignBody = z.object({
   contentType: z.string().max(100),
 });
 const actionBody = z.object({ action: z.enum(['accept', 'decline', 'cancel', 'complete']) });
+const interestBody = z.object({ note: z.string().trim().min(1).max(2000), proposedFeePaise: z.number().int().positive().max(100000000).optional() });
+const interestResponse = z.object({ action: z.enum(['accept', 'decline']) });
 const messageBody = z.object({ body: z.string().trim().min(1).max(2000) });
 const demoLoginBody = z.object({ role: z.enum(['owner', 'professional']) });
 const scheduleBody = z.object({ startsAt: z.string().datetime(), proposalId: z.string().uuid().optional() });
@@ -458,13 +464,14 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
   app.get('/me/export', async (req, reply) => {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
-    const [profile, needs, requests, consents, savedProfessionals, shortlistedOpportunities] = await Promise.all([
+    const [profile, needs, requests, consents, savedProfessionals, shortlistedOpportunities, interests] = await Promise.all([
       deps.profiles.findByUserId(user.id),
       user.role === 'owner' ? deps.needs.listByOwner(user.id) : Promise.resolve([]),
       user.role === 'owner' ? deps.requests.listByOwner(user.id) : deps.requests.listByProfessional(user.id),
       deps.consents.listForUser(user.id),
       user.role === 'owner' ? deps.saved.listForOwner(user.id) : Promise.resolve([]),
       user.role === 'professional' ? deps.opportunityShortlist.listForProfessional(user.id) : Promise.resolve([]),
+      user.role ? deps.interests?.listForUser(user.id, user.role) : undefined,
     ]);
     return {
       exportedAt: new Date().toISOString(),
@@ -475,6 +482,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       consents,
       savedProfessionals,
       shortlistedOpportunities,
+      opportunityInterests: interests ?? [],
     };
   });
 
@@ -484,6 +492,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
     await deps.requests.deleteForUser(user.id);
+    await deps.interests?.deleteForUser(user.id);
     await deps.payments?.deleteForUser(user.id);
     await deps.messages.deleteForUser(user.id);
     await deps.calls?.deleteForUser(user.id);
@@ -700,6 +709,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     if (!query.success) return reply.code(400).send({ error: 'invalid_query' });
     const { q, expertise, industry, fee, format, timeline, shortlisted, sort, cursor, limit } = query.data;
     const savedIds = shortlisted ? new Set(await deps.opportunityShortlist.listForProfessional(user.id)) : null;
+    const submittedInterests = new Map((await deps.interests?.listForUser(user.id, 'professional') ?? []).map((interest) => [interest.needId, interest]));
     const scored = [];
     const timelines = new Set<string>();
     for (const need of await deps.needs.listOpen()) {
@@ -723,6 +733,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       if (timeline && need.timeline !== timeline) continue;
       scored.push({
         id: need.id,
+        ...(submittedInterests.has(need.id) ? { interest: { id: submittedInterests.get(need.id)!.id, status: submittedInterests.get(need.id)!.status } } : {}),
         title: need.title,
         challenge: need.challenge,
         expertise: need.expertise,
@@ -730,6 +741,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
         budgetBand: need.budgetBand,
         format: need.format ?? null,
         business: {
+          id: need.ownerId,
           name: owner?.businessName ?? '',
           city: owner?.city ?? '',
           state: owner?.state ?? null,
@@ -774,21 +786,15 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     return reply.code(204).send();
   });
 
-  // P8: open one opportunity only when this professional is eligible for its matching feed.
-  // Business details are explicitly allowlisted; owner contact and private profile fields stay hidden.
-  app.get('/me/opportunities/:needId', async (req, reply) => {
-    const user = await requireUser(req.headers.authorization, reply);
-    if (!user) return reply;
-    if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
-    const { needId } = req.params as { needId: string };
+  async function eligibleOpportunity(needId: string, professionalId: string) {
     const need = await deps.needs.findById(needId);
-    if (!need || need.status !== 'open') return reply.code(404).send({ error: 'opportunity_not_found' });
+    if (!need || need.status !== 'open') return null;
 
-    const professionalProfile = await deps.profiles.findByUserId(user.id);
-    if (!professionalProfile || professionalProfile.role !== 'professional') return reply.code(404).send({ error: 'opportunity_not_found' });
+    const professionalProfile = await deps.profiles.findByUserId(professionalId);
+    if (!professionalProfile || professionalProfile.role !== 'professional') return null;
     const professional = professionalProfile.data as unknown as ProfessionalOnboarding;
     const ownerProfile = await deps.profiles.findByUserId(need.ownerId);
-    if (!ownerProfile || ownerProfile.role !== 'owner') return reply.code(404).send({ error: 'opportunity_not_found' });
+    if (!ownerProfile || ownerProfile.role !== 'owner') return null;
     const owner = ownerProfile.data as unknown as OwnerOnboarding;
     const result = matchProfessional(professional, {
       expertise: need.expertise,
@@ -797,10 +803,26 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       format: need.format,
       businessProfile: { teamSize: owner.teamSize, revenue: owner.revenue },
     });
-    if (result.score === 0) return reply.code(404).send({ error: 'opportunity_not_found' });
+    if (result.score === 0) return null;
+
+    return { need, ownerProfile, owner, result };
+  }
+
+  // P8: open one opportunity only when this professional is eligible for its matching feed.
+  // Business details are explicitly allowlisted; owner contact and private profile fields stay hidden.
+  app.get('/me/opportunities/:needId', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
+    const { needId } = req.params as { needId: string };
+    const eligible = await eligibleOpportunity(needId, user.id);
+    if (!eligible) return reply.code(404).send({ error: 'opportunity_not_found' });
+    const { need, ownerProfile, owner, result } = eligible;
+    const interest = await deps.interests?.findForNeed(needId, user.id);
 
     return {
       opportunity: {
+        ...(deps.interests ? { interest: interest ? { id: interest.id, status: interest.status } : null } : {}),
         id: need.id,
         title: need.title,
         challenge: need.challenge,
@@ -811,6 +833,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
         budgetBand: need.budgetBand ?? null,
         format: need.format ?? null,
         business: {
+          id: need.ownerId,
           name: owner.businessName,
           city: owner.city,
           state: owner.state ?? null,
@@ -964,7 +987,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     return {
       ...base,
       need: need ? { id: need.id, title: need.title, challenge: need.challenge, expertise: need.expertise, budgetBand: need.budgetBand, format: need.format ?? null } : null,
-      owner: { name: owner?.ownerName ?? '', businessName: owner?.businessName ?? '', industry: owner?.industry ?? '', city: owner?.city ?? '', state: owner?.state ?? null, country: owner?.country ?? '', photoUrl: ownerPhotoUrl },
+      owner: { id: request.ownerId, name: owner?.ownerName ?? '', businessName: owner?.businessName ?? '', industry: owner?.industry ?? '', city: owner?.city ?? '', state: owner?.state ?? null, country: owner?.country ?? '', photoUrl: ownerPhotoUrl },
     };
   }
 
@@ -981,6 +1004,104 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const need = await deps.needs.findById(request.needId);
     await deps.notifications.create({ userId: to, type, requestId: request.id, actorName: await participantDisplayName(actor), needTitle: need?.title ?? '' });
   }
+
+  // An accepted interest can use the text conversation surface without entering booking APIs.
+  function conversationView(record: ConversationRecord, viewer: 'owner' | 'professional') {
+    return 'kind' in record ? interestView(record, viewer) : requestView(record, viewer);
+  }
+
+  async function getConversation(id: string): Promise<ConversationRecord | null> {
+    const consultation = await deps.requests.findById(id);
+    if (consultation) return consultation;
+    const interest = await deps.interests?.findById(id);
+    return interest ? Object.assign({}, interest, { kind: 'interest' as const }) : null;
+  }
+
+  async function interestView(interest: InterestRecord, viewer: 'owner' | 'professional') {
+    const summary = await requestView(interest, viewer);
+    return {
+      ...summary,
+      kind: 'interest' as const,
+      consultation: undefined,
+      payment: undefined,
+      proposedFeePaise: interest.proposedFeePaise ?? null,
+      ...('owner' in summary && summary.owner ? { owner: { ...summary.owner, id: interest.ownerId } } : {}),
+    };
+  }
+
+  // The business profile uses the same allowlist in opportunity, request and chat contexts.
+  app.get('/me/businesses/:id', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
+    const { id } = req.params as { id: string };
+    const query = z.object({ needId: z.string().max(64).optional(), requestId: z.string().max(64).optional() }).safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: 'invalid_query' });
+    const { needId, requestId } = query.data;
+    const context = requestId ? await getConversation(requestId) : null;
+    const authorized = context?.ownerId === id && context.professionalId === user.id
+      || !!needId && (await eligibleOpportunity(needId, user.id))?.need.ownerId === id;
+    if (!authorized) return reply.code(404).send({ error: 'business_not_found' });
+    const profile = await deps.profiles.findByUserId(id);
+    if (!profile || profile.role !== 'owner' || profile.moderation === 'hidden') return reply.code(404).send({ error: 'business_not_found' });
+    const owner = profile.data as unknown as OwnerOnboarding;
+    return { business: {
+      id, name: owner.businessName, city: owner.city, state: owner.state ?? null, country: owner.country,
+      industry: owner.industry, description: owner.description, teamSize: owner.teamSize ?? null,
+      photoUrl: profile.photoKey ? await deps.storage.readUrl(profile.photoKey) : null,
+    } };
+  });
+
+  app.post('/me/opportunities/:needId/interest', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'professional') return reply.code(403).send({ error: 'professionals_only' });
+    if (!deps.interests) return reply.code(503).send({ error: 'interest_unavailable' });
+    const body = interestBody.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_interest' });
+    const { needId } = req.params as { needId: string };
+    const existing = await deps.interests.findForNeed(needId, user.id);
+    if (existing) return { interest: await interestView(existing, 'professional') };
+    const eligible = await eligibleOpportunity(needId, user.id);
+    if (!eligible) return reply.code(404).send({ error: 'opportunity_not_found' });
+    const { interest, created } = await deps.interests.create({ ...body.data, needId, ownerId: eligible.need.ownerId, professionalId: user.id });
+    if (created) {
+      await notify(interest, interest.ownerId, user.id, 'interest_received').catch(() => req.log.warn('Interest notification could not be recorded'));
+    }
+    return reply.code(created ? 201 : 200).send({ interest: await interestView(interest, 'professional') });
+  });
+
+  app.get('/me/opportunity-interests', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (!user.role) return reply.code(403).send({ error: 'role_not_set' });
+    const rows = await deps.interests?.listForUser(user.id, user.role) ?? [];
+    return { interests: await Promise.all(rows.map((row) => interestView(row, user.role!))) };
+  });
+
+  app.post('/me/opportunity-interests/:id/action', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (user.role !== 'owner') return reply.code(403).send({ error: 'owners_only' });
+    const body = interestResponse.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_action' });
+    const { id } = req.params as { id: string };
+    const current = await deps.interests?.findById(id);
+    if (!current || current.ownerId !== user.id) return reply.code(404).send({ error: 'interest_not_found' });
+    const target = body.data.action === 'accept' ? 'accepted' : 'declined';
+    if (current.status === target) return { interest: await interestView(current, 'owner') };
+    if (target === 'accepted' && (await deps.needs.findById(current.needId))?.status !== 'open') {
+      return reply.code(409).send({ error: 'opportunity_closed' });
+    }
+    const updated = await deps.interests?.respond(id, user.id, target);
+    if (!updated) {
+      const stored = await deps.interests?.findById(id);
+      if (stored?.status === target) return { interest: await interestView(stored, 'owner') };
+      return reply.code(409).send({ error: 'interest_already_answered' });
+    }
+    await notify(updated, updated.professionalId, user.id, target === 'accepted' ? 'interest_accepted' : 'interest_declined').catch(() => req.log.warn('Interest response notification could not be recorded'));
+    return { interest: await interestView(updated, 'owner') };
+  });
 
   // The person's notifications, newest first, with how many are unread.
   app.get('/me/notifications', async (req, reply) => {
@@ -1001,7 +1122,14 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
     await deps.notifications.markAllRead(user.id);
-    return { unread: 0 };
+    return { unread: await deps.notifications.countUnread(user.id) };
+  });
+  app.post('/me/notifications/:id/read', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    const { id } = req.params as { id: string };
+    await deps.notifications.markRead(user.id, id);
+    return { unread: await deps.notifications.countUnread(user.id) };
   });
 
   // W6: an owner sends a request to a matched professional about one of their open needs.
@@ -1150,13 +1278,15 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     return { paymentStatus: current?.status ?? 'not_started' };
   });
 
-  // Conversations are available to both roles only after their consultation request is accepted.
+  // Accepted connections and consultations use the same text messaging surface.
   app.get('/me/conversations', async (req, reply) => {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
     if (!user.role) return reply.code(403).send({ error: 'role_not_set' });
     const all = user.role === 'owner' ? await deps.requests.listByOwner(user.id) : await deps.requests.listByProfessional(user.id);
-    const eligible = all.filter((item) => item.status === 'accepted' || item.status === 'completed').slice(0, 50);
+    const interests = await deps.interests?.listForUser(user.id, user.role) ?? [];
+    const eligible = [...all, ...interests.map((interest) => ({ ...interest, kind: 'interest' as const }))].filter((item) => item.status === 'accepted' || item.status === 'completed')
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 50);
     const ids = eligible.map((item) => item.id);
     const [latest, unread] = await Promise.all([
       deps.messages.latestForRequests(ids),
@@ -1166,7 +1296,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       conversations: await Promise.all(eligible.map(async (item) => {
         const message = latest.get(item.id);
         return {
-          request: await requestView(item, user.role!),
+          request: await conversationView(item, user.role!),
           latestMessage: message ? { id: message.id, body: message.body, senderId: message.senderId, createdAt: message.createdAt, readAt: message.readAt } : null,
           unread: unread.get(item.id) ?? 0,
         };
@@ -1179,13 +1309,13 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
     const { requestId } = req.params as { requestId: string };
-    const request = await deps.requests.findById(requestId);
+    const request = await getConversation(requestId);
     const isOwner = request?.ownerId === user.id && user.role === 'owner';
     const isProfessional = request?.professionalId === user.id && user.role === 'professional';
     if (!request || (!isOwner && !isProfessional)) return reply.code(404).send({ error: 'conversation_not_found' });
     if (request.status !== 'accepted' && request.status !== 'completed') return reply.code(409).send({ error: 'conversation_not_open' });
     await deps.messages.markRead(request.id, user.id);
-    const [messages, view] = await Promise.all([deps.messages.listForRequest(request.id), requestView(request, user.role!)]);
+    const [messages, view] = await Promise.all([deps.messages.listForRequest(request.id), conversationView(request, user.role!)]);
     return {
       request: view,
       messages: messages.map((message) => ({
@@ -1206,7 +1336,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     if (!body.success) return reply.code(400).send({ error: 'invalid_message' });
     if (hasContactInformation(body.data.body)) return reply.code(400).send({ error: 'contact_info_not_allowed' });
     const { requestId } = req.params as { requestId: string };
-    const request = await deps.requests.findById(requestId);
+    const request = await getConversation(requestId);
     const isOwner = request?.ownerId === user.id && user.role === 'owner';
     const isProfessional = request?.professionalId === user.id && user.role === 'professional';
     if (!request || (!isOwner && !isProfessional)) return reply.code(404).send({ error: 'conversation_not_found' });
