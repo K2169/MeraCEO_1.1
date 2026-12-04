@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 import { Button } from '@/components/button';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
+import { RecoveryState } from '@/components/recovery-state';
 import { api, ApiError } from '@/lib/api';
 import { t } from '@/i18n';
 
@@ -66,6 +67,9 @@ export function OpportunityShortlistButton({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   return <View style={{ gap: space.sm }}>
     <Button small variant="secondary" label={t(ids.includes(id) ? 'opp.removeShortlist' : 'opp.addShortlist')} disabled={!ready || busy} onPress={async () => { setBusy(true); try { await toggle(id); } finally { setBusy(false); } }} />
-    {failed ? <><Text accessibilityRole="alert" style={[type.caption, { color: colors.danger }]}>{t('common.genericError')}</Text>{!ready ? <Button small label={t('common.retry')} onPress={retry} /> : null}</> : null}
+    {failed ? ready
+      ? <Text accessibilityRole="alert" style={[type.caption, { color: colors.danger }]}>{t('common.genericError')}</Text>
+      : <RecoveryState compact onRetry={retry} />
+      : null}
   </View>;
 }

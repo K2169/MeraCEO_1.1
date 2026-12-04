@@ -5,7 +5,7 @@ import { useTheme } from './use-theme';
 
 // A search box: magnifier on the left, a clear button on the right once something is typed.
 export function SearchBar({ value, onChangeText, hint }: { value: string; onChangeText: (v: string) => void; hint: string }) {
-  const { colors, radius, space } = useTheme();
+  const { colors, radius, space, type } = useTheme();
   return (
     <View
       style={{
@@ -17,7 +17,7 @@ export function SearchBar({ value, onChangeText, hint }: { value: string; onChan
         paddingHorizontal: space.md,
         backgroundColor: colors.surface,
         borderRadius: radius.md,
-        borderWidth: 1.5,
+        borderWidth: 1,
         borderColor: colors.border,
       }}
     >
@@ -30,7 +30,7 @@ export function SearchBar({ value, onChangeText, hint }: { value: string; onChan
         placeholderTextColor={colors.muted}
         returnKeyType="search"
         autoCorrect={false}
-        style={{ flex: 1, fontSize: 16, color: colors.text, paddingVertical: space.sm }}
+        style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: colors.text, paddingVertical: space.sm }}
       />
       {value ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={10} onPress={() => onChangeText('')}>

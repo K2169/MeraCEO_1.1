@@ -8,6 +8,7 @@ import { Button } from '@/components/button';
 import { Icon } from '@/components/icon';
 import { Input } from '@/components/input';
 import { OptionChips } from '@/components/option-chips';
+import { RecoveryState } from '@/components/recovery-state';
 import { TabScreen } from '@/components/tab-screen';
 import { useToast } from '@/components/toast';
 import { useTheme } from '@/components/use-theme';
@@ -15,7 +16,7 @@ import { SaveButton } from '@/features/needs/save-button';
 import { useSession } from '@/features/auth/session-provider';
 import { TimeSheet } from '@/features/requests/time-sheet';
 import { placeLine } from '@/features/onboarding/wizard-utils';
-import { api, ApiError, type ProfessionalProfile, type RequestStatus } from '@/lib/api';
+import { api, ApiError, classifyApiFailure, type ApiFailureKind, type ProfessionalProfile, type RequestStatus } from '@/lib/api';
 import { t } from '@/i18n';
 
 type OpenNeed = { id: string; title: string; requestStatus: RequestStatus | null };
@@ -67,7 +68,7 @@ export default function ProfessionalProfilePage() {
   const [pro, setPro] = useState<ProfessionalProfile | null>(null);
   const [needs, setNeeds] = useState<OpenNeed[]>([]);
   const [saved, setSaved] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiFailureKind | 'missing' | null>(null);
   const [reload, setReload] = useState(0);
   const [open, setOpen] = useState(false);
   const [needId, setNeedId] = useState<string | null>(null);
@@ -81,8 +82,7 @@ export default function ProfessionalProfilePage() {
   useEffect(() => {
     if (!token || !id) return;
     let active = true;
-    setFailed(false);
-    setPro(null);
+    setFailure(null);
     api
       .getProfessional(token, id)
       .then((r) => {
@@ -92,7 +92,10 @@ export default function ProfessionalProfilePage() {
         setNeeds(r.needs);
         setNeedId(r.needs.find((n) => n.id === requestedNeedId && !n.requestStatus)?.id ?? r.needs.find((n) => !n.requestStatus)?.id ?? null);
       })
-      .catch(() => { if (active) setFailed(true); });
+      .catch((error: unknown) => {
+        if (!active) return;
+        setFailure(error instanceof ApiError && error.status === 404 ? 'missing' : classifyApiFailure(error));
+      });
     return () => { active = false; };
   }, [token, id, requestedNeedId, reload]);
 
@@ -136,8 +139,9 @@ export default function ProfessionalProfilePage() {
 
   return (
     <TabScreen title={t('professional.title')} back actions={pro ? <SaveButton professionalId={pro.id} saved={saved} onChange={setSaved} /> : undefined}>
-      {failed ? <View style={{ gap: space.sm }}><Text style={[type.body, { color: colors.muted }]}>{t('professional.notFound')}</Text><Button label={t('common.retry')} onPress={() => setReload((value) => value + 1)} /></View> : null}
-      {!pro && !failed ? <ActivityIndicator color={colors.primary} /> : null}
+      {failure && failure !== 'missing' ? <RecoveryState compact kind={failure} onRetry={() => setReload((value) => value + 1)} /> : null}
+      {failure === 'missing' ? <Text accessibilityRole="alert" style={[type.body, { color: colors.muted }]}>{t('professional.notFound')}</Text> : null}
+      {!pro && !failure ? <ActivityIndicator color={colors.primary} /> : null}
       {pro ? (
         <>
           {/* Header card: colour band, photo overlapping its edge, name, headline, place and the main action */}

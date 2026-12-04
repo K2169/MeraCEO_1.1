@@ -20,6 +20,57 @@ function reasonText(match: Match, reason: Match['reasons'][number]): string {
   return t('match.reasonFormat');
 }
 
+// Discovery previews keep the profile and request together, with one match explanation.
+export function ExpertResultCard({ match, needId, onSaved }: {
+  match: Match;
+  needId?: string;
+  onSaved: (saved: boolean) => void;
+}) {
+  const { colors, radius, space, type } = useTheme();
+  const router = useRouter();
+  const status = match.requestStatus;
+  const openRequest = status === 'accepted' || status === 'pending';
+  const location = placeLine(match);
+  const reason = match.reasons[0];
+
+  function openProfile() {
+    router.push({ pathname: '/professionals/[id]', params: { id: match.id, ...(needId ? { needId } : {}) } });
+  }
+
+  return (
+    <Card>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.xs }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('interest.viewProfile', { name: match.name })} onPress={openProfile}
+          style={({ pressed }) => ({ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: space.md, opacity: pressed ? 0.72 : 1 })}>
+          <Avatar name={match.name} url={match.photoUrl} size={48} />
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text numberOfLines={2} style={[type.title, { color: colors.text }]}>{match.name}</Text>
+            {match.headline ? <Text numberOfLines={2} style={[type.body, { color: colors.muted }]}>{match.headline}</Text> : null}
+            {location ? <Text numberOfLines={1} style={[type.caption, { color: colors.muted }]}>{location}</Text> : null}
+          </View>
+        </Pressable>
+        <SaveButton professionalId={match.id} saved={Boolean(match.saved)} onSaved={onSaved} />
+      </View>
+      {reason ? <Text numberOfLines={2} style={[type.caption, { color: colors.muted }]}>{reasonText(match, reason)}</Text> : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.sm,
+        borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm }}>
+        {match.score > 0 ? (
+          <View style={{ borderRadius: radius.pill, backgroundColor: colors.greenSoft, paddingHorizontal: space.md, paddingVertical: space.xs }}>
+            <Text style={[type.caption, { color: colors.accentText }]}>{t('match.percent', { score: match.score })}</Text>
+          </View>
+        ) : null}
+        {openRequest ? (
+          <Text style={[type.caption, { color: colors.primary, marginLeft: 'auto' }]}>{t(`status.${status}`)}</Text>
+        ) : (
+          <View style={{ marginLeft: 'auto', maxWidth: '100%' }}>
+            <Button label={t(needId ? 'request.send' : 'owner.viewProfile')} variant="secondary" small onPress={openProfile} />
+          </View>
+        )}
+      </View>
+    </Card>
+  );
+}
+
 // One professional ranked for a need: name, headline, where they are, the score and why they match.
 // Without a need there is nothing to send a request about, so the Send button is left out.
 export function MatchCard({ match, needId }: { match: Match; needId?: string }) {

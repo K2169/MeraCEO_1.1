@@ -134,12 +134,11 @@ describe('onboarding schemas', () => {
 });
 
 describe('createRequestSchema', () => {
-  it('requires a need and a professional, and caps the note length', () => {
-    expect(createRequestSchema.safeParse({ needId: 'n1', professionalId: 'p1' }).success).toBe(true);
-    expect(createRequestSchema.safeParse({ needId: '', professionalId: 'p1' }).success).toBe(false);
-    expect(
-      createRequestSchema.safeParse({ needId: 'n1', professionalId: 'p1', note: 'x'.repeat(501) })
-        .success,
-    ).toBe(false);
+  it('requires a need, a professional and a start time, and caps the note length', () => {
+    const request = { needId: 'n1', professionalId: 'p1', startsAt: '2027-01-05T10:00:00.000Z' };
+    expect(createRequestSchema.safeParse(request).success).toBe(true);
+    expect(createRequestSchema.safeParse({ ...request, startsAt: undefined }).success).toBe(false);
+    expect(createRequestSchema.safeParse({ ...request, needId: '' }).success).toBe(false);
+    expect(createRequestSchema.safeParse({ ...request, note: 'x'.repeat(501) }).success).toBe(false);
   });
 });

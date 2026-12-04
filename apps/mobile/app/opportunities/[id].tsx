@@ -1,14 +1,17 @@
-import { useLocalSearchParams } from 'expo-router';
+import { type Href, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/avatar';
+import { ParticipantLink } from '@/components/participant-link';
 import { Button } from '@/components/button';
+import { RecoveryState } from '@/components/recovery-state';
 import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { placeLine } from '@/features/onboarding/wizard-utils';
 import { OpportunityShortlistButton } from '@/features/needs/opportunity-shortlist';
-import { ApiError, api, type OpportunityDetail } from '@/lib/api';
+import { OpportunityInterestSheet } from '@/features/needs/opportunity-interest-sheet';
+import { ApiError, api, classifyApiFailure, type ApiFailureKind, type OpportunityDetail } from '@/lib/api';
 import { useSession } from '@/features/auth/session-provider';
 import { t } from '@/i18n';
 
@@ -41,7 +44,10 @@ export default function OpportunityDetails() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [opportunity, setOpportunity] = useState<OpportunityDetail | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'failed' | 'missing'>('loading');
+  const [failure, setFailure] = useState<ApiFailureKind>('unknown');
   const [retry, setRetry] = useState(0);
+
+  const [composing, setComposing] = useState(false);
 
   useEffect(() => {
     if (!token || !id) return;
@@ -51,12 +57,13 @@ export default function OpportunityDetails() {
       .then(({ opportunity: result }) => {
         if (!active) return;
         setOpportunity(result);
+        setFailure('unknown');
         setState('ready');
       })
       .catch((error: unknown) => {
         if (!active) return;
-        setOpportunity(null);
-        setState(error instanceof ApiError && error.status === 404 ? 'missing' : 'failed');
+        if (error instanceof ApiError && error.status === 404) setState('missing');
+        else { setFailure(classifyApiFailure(error)); setState('failed'); }
       });
     return () => { active = false; };
   }, [token, id, retry]);
@@ -70,21 +77,33 @@ export default function OpportunityDetails() {
   };
 
   return (
-    <TabScreen title={t('opp.detailTitle')} back>
+    <TabScreen title={t('opp.detailTitle')} back footer={opportunity?.interest !== undefined && state === 'ready' ? (
+      opportunity.interest ? (
+        <Text accessibilityRole="alert" style={[type.caption, { color: colors.text, textAlign: 'center' }]}>
+          {t(`interest.${opportunity.interest.status}`)}
+        </Text>
+      ) : <Button label={t('interest.express')} onPress={() => setComposing(true)} />
+    ) : undefined}>
       {state === 'loading' ? (
         <ActivityIndicator color={colors.primary} />
       ) : state === 'missing' ? (
         <Text style={[type.body, { color: colors.muted }]}>{t('opp.notFound')}</Text>
+      ) : state === 'failed' ? (
+        <RecoveryState kind={failure} onRetry={() => setRetry((value) => value + 1)} />
       ) : state === 'ready' && opportunity ? (
         <>
           <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: space.lg, gap: space.sm }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+            <ParticipantLink name={opportunity.business.name} href={opportunity.business.id
+              ? `/businesses/${encodeURIComponent(opportunity.business.id)}?needId=${encodeURIComponent(opportunity.id)}` as Href
+              : undefined}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
               <Avatar name={opportunity.business.name} url={opportunity.business.photoUrl} size={52} />
               <View style={{ flex: 1, gap: space.xs }}>
                 <Text style={[type.heading, { color: colors.text }]}>{opportunity.business.name}</Text>
                 <Text style={[type.caption, { color: colors.muted }]}>{placeLine({ city: opportunity.business.city, state: opportunity.business.state ?? undefined, country: opportunity.business.country })}</Text>
               </View>
             </View>
+            </ParticipantLink>
             <Text style={[type.caption, { color: colors.muted }]}>{t(`industry.${opportunity.business.industry}`)}</Text>
             <Text style={[type.title, { color: colors.text, marginTop: space.sm }]}>{opportunity.title}</Text>
             <View style={{ alignSelf: 'flex-start', backgroundColor: colors.greenSoft, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: space.xs }}>
@@ -116,12 +135,11 @@ export default function OpportunityDetails() {
             </DetailSection>
           ) : null}
           <OpportunityShortlistButton id={opportunity.id} />
+          <OpportunityInterestSheet needId={opportunity.id} title={opportunity.title} visible={composing} onClose={() => setComposing(false)}
+            onSubmitted={(interest) => setOpportunity((current) => current ? { ...current, interest } : current)} />
         </>
       ) : (
-        <View style={{ gap: space.md }}>
-          <Text style={[type.body, { color: colors.danger }]}>{t('opp.loadFailed')}</Text>
-          <Button label={t('common.retry')} variant="secondary" onPress={() => setRetry((value) => value + 1)} />
-        </View>
+        <RecoveryState kind={failure} onRetry={() => setRetry((value) => value + 1)} />
       )}
     </TabScreen>
   );

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
+import { ParticipantLink, participantProfile } from '@/components/participant-link';
 import { Avatar } from '@/components/avatar';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
@@ -11,6 +12,7 @@ import { placeLine } from '@/features/onboarding/wizard-utils';
 import type { RequestItem } from '@/lib/api';
 import { t } from '@/i18n';
 
+import { RateConsultation } from './rate-consultation';
 import { TimeSheet } from './time-sheet';
 
 type Action = 'accept' | 'decline' | 'cancel' | 'complete';
@@ -56,11 +58,15 @@ export function RequestCard({
     <Card>
       {/* Top: who it is with, what it is about, and the status */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-        <Avatar name={otherName} url={otherPhoto} size={44} icon={viewer === 'owner' ? 'person' : 'business'} />
-        <View style={{ flex: 1 }}>
-          <Text numberOfLines={1} style={[type.heading, { color: colors.text }]}>{otherName}</Text>
-          <Text numberOfLines={1} style={[type.body, { color: colors.muted }]}>{item.need?.title ?? ''}</Text>
-        </View>
+        <ParticipantLink href={participantProfile(item, viewer)} name={otherName}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+            <Avatar name={otherName} url={otherPhoto} size={44} icon={viewer === 'owner' ? 'person' : 'business'} />
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={[type.heading, { color: colors.text }]}>{otherName}</Text>
+              <Text numberOfLines={1} style={[type.body, { color: colors.muted }]}>{item.need?.title ?? ''}</Text>
+            </View>
+          </View>
+        </ParticipantLink>
         <View style={{ backgroundColor: statusTone.bg, borderRadius: radius.pill, paddingHorizontal: space.md - 2, paddingVertical: 3 }}>
           <Text style={[type.caption, { color: statusTone.fg }]}>{t(`status.${item.status}`)}</Text>
         </View>
@@ -86,6 +92,8 @@ export function RequestCard({
           <Text style={[type.caption, { color: colors.text }]}>{t('request.requestedTime', { when: formatWhen(item.requestedSchedule.startsAt, item.consultation?.timezone) })}</Text>
         </View>
       ) : null}
+
+      {item.status === 'completed' ? <RateConsultation item={item} /> : null}
 
       {/* Accepted requests show when the consultation is planned. */}
       {accepted || item.status === 'completed' ? (
@@ -129,23 +137,26 @@ export function RequestCard({
 
       {/* Footer: a thin line, then the actions that fit this status and person */}
       {accepted || canAnswer || canCancel ? (
-        <View style={{ marginTop: space.xs, paddingTop: space.md, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-          {canAnswer ? (
-            <>
-              <Button label={t('request.decline')} variant="secondary" small disabled={busy} onPress={() => onAction('decline')} />
-              <Button label={t('request.accept')} small disabled={busy} onPress={() => onAction('accept')} />
-            </>
-          ) : (
-            <>
-              <Button label={t('request.cancel')} variant="secondary" small disabled={busy} onPress={() => onAction('cancel')} />
-              {accepted ? (
-                <View style={{ flexDirection: 'row', gap: space.sm }}>
-                  <Button label={item.scheduledAt ? t('consult.change') : t('consult.schedule')} variant={started ? 'secondary' : 'primary'} small disabled={busy} onPress={() => setPicking(true)} />
-                  {started ? <Button label={t('request.complete')} small disabled={busy} onPress={() => onAction('complete')} /> : null}
-                </View>
-              ) : null}
-            </>
-          )}
+        <View style={{ marginTop: space.xs, paddingTop: space.md, borderTopWidth: 1, borderTopColor: colors.border, gap: space.sm }}>
+          <View style={{ flexDirection: 'row', gap: space.sm }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Button label={t(canAnswer ? 'request.decline' : 'request.cancel')} variant="secondary" small disabled={busy}
+                onPress={() => onAction(canAnswer ? 'decline' : 'cancel')} />
+            </View>
+            {canAnswer ? (
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Button label={t('request.accept')} small disabled={busy} onPress={() => onAction('accept')} />
+              </View>
+            ) : accepted ? (
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Button label={item.scheduledAt ? t('consult.change') : t('consult.schedule')} variant={started ? 'secondary' : 'primary'}
+                  small disabled={busy} onPress={() => setPicking(true)} />
+              </View>
+            ) : null}
+          </View>
+          {accepted && started ? (
+            <Button label={t('request.complete')} small disabled={busy} onPress={() => onAction('complete')} />
+          ) : null}
         </View>
       ) : null}
       <TimeSheet

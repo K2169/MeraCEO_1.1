@@ -8,6 +8,7 @@ import { S3Storage } from './storage/storage.js';
 import { MongoConsentRepository } from './consent/repository.js';
 import { MongoNotificationRepository } from './notifications/repository.js';
 import { MongoSavedRepository } from './saved/repository.js';
+import { MongoRatingRepository } from './ratings/repository.js';
 import { MongoInterestRepository } from './opportunity-interest/repository.js';
 import { MongoRequestRepository } from './requests/repository.js';
 import { MongoNeedRepository } from './needs/repository.js';
@@ -36,6 +37,8 @@ const requests = new MongoRequestRepository(db);
 await requests.ensureIndexes();
 const interests = new MongoInterestRepository(db);
 await interests.ensureIndexes();
+const ratings = new MongoRatingRepository(db);
+await ratings.ensureIndexes();
 const messages = new MongoMessageRepository(db);
 await messages.ensureIndexes();
 const calls = new MongoCallRepository(db);
@@ -61,6 +64,7 @@ const app = buildApp({
   needs,
   requests,
   interests,
+  ratings,
   opportunityShortlist,
   messages,
   calls,

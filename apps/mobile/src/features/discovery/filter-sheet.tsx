@@ -1,4 +1,5 @@
 import { type FeeBand, type Format, type IndustryId } from '@meraceo/shared';
+import type { ReactNode } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { BottomSheet } from '@/components/bottom-sheet';
@@ -22,7 +23,16 @@ export const activeFilterCount = (f: Filters) => [f.industry, f.fee, f.format, f
 
 // The Filters bottom sheet. `show` says which groups to offer: owners get all three, professionals only industry.
 // Tapping a chip that is already chosen clears it.
-export function FilterSheet({ visible, onClose, filters, onChange, show }: { visible: boolean; onClose: () => void; filters: Filters; onChange: (next: Filters) => void; show: (keyof Filters)[] }) {
+export function FilterSheet({ visible, onClose, filters, onChange, show, children, onClear, onApply }: {
+  visible: boolean;
+  onClose: () => void;
+  filters: Filters;
+  onChange: (next: Filters) => void;
+  show: (keyof Filters)[];
+  children?: ReactNode;
+  onClear?: () => void;
+  onApply?: () => void;
+}) {
   const { colors, space, type } = useTheme();
   const group = (label: string, body: React.ReactNode) => (
     <View style={{ gap: space.sm }}>
@@ -32,7 +42,8 @@ export function FilterSheet({ visible, onClose, filters, onChange, show }: { vis
   );
   return (
     <BottomSheet visible={visible} onClose={onClose} title={t('filter.title')}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.lg, paddingBottom: space.md }}>
+      <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.lg, paddingBottom: space.md }}>
+        {children}
         {show.includes('industry')
           ? group(t('filter.industry'), <OptionChips options={industryOptions()} selected={filters.industry ? [filters.industry] : []} onChange={(v) => onChange({ ...filters, industry: v[0] === filters.industry ? null : (v[0] ?? null) })} />)
           : null}
@@ -45,15 +56,15 @@ export function FilterSheet({ visible, onClose, filters, onChange, show }: { vis
         {show.includes('availability')
           ? group(t('profile.availability'), <OptionChips options={[{ value: 'configured' as const, label: t('pro.weeklyAvailability') }]} selected={filters.availability ? [filters.availability] : []} onChange={([value]) => onChange({ ...filters, availability: value === filters.availability ? null : value ?? null })} />)
           : null}
-        <View style={{ flexDirection: 'row', gap: space.md }}>
-          <View style={{ flex: 1 }}>
-            <Button label={t('filter.clear')} variant="secondary" onPress={() => onChange(NO_FILTERS)} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Button label={t('filter.apply')} onPress={onClose} />
-          </View>
-        </View>
       </ScrollView>
+      <View style={{ flexDirection: 'row', gap: space.md, paddingTop: space.md, borderTopWidth: 1, borderTopColor: colors.border }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Button label={t('filter.clear')} variant="secondary" onPress={onClear ?? (() => onChange(NO_FILTERS))} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Button label={t('filter.apply')} onPress={onApply ?? onClose} />
+        </View>
+      </View>
     </BottomSheet>
   );
 }

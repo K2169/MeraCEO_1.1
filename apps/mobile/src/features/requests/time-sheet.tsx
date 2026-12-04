@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { BottomSheet } from '@/components/bottom-sheet';
+import { ClockPicker } from '@/components/clock-picker';
 import { Button } from '@/components/button';
 import { useTheme } from '@/components/use-theme';
 import { t } from '@/i18n';
@@ -17,6 +18,10 @@ function dateLabel(dateKey: string, timezone: string): string {
 
 function timeLabel(instant: string, timezone: string): string {
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone }).format(new Date(instant));
+}
+
+function wallTime(instant: string, timezone: string): string {
+  return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: timezone }).format(new Date(instant));
 }
 
 // Lets both people on a request choose a start time from the professional's recurring
@@ -110,7 +115,13 @@ export function TimeSheet({
 
             {selectedDate ? (
               <View style={{ gap: space.sm }}>
-                <Text style={[type.caption, { color: colors.muted }]}>{t('consult.pickTime')}</Text>
+                <ClockPicker label={t('consult.pickTime')} value={selectedSlot ? wallTime(selectedSlot.startsAt, timezone) : ''}
+                  allowed={availableSlots.map((slot) => wallTime(slot.startsAt, timezone)).filter((time, _, times) => times.indexOf(time) === times.lastIndexOf(time))}
+                  onSelect={(time) => {
+                    const matches = availableSlots.filter((slot) => wallTime(slot.startsAt, timezone) === time);
+                    if (matches.length === 1) setChosenStart(matches[0]!.startsAt);
+                    else if (matches.length > 1) setChosenStart(null);
+                  }} />
                 {availableSlots.length === 0 ? <Text style={[type.body, { color: colors.muted }]}>{t('consult.noAvailability')}</Text> : null}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                   {availableSlots.map((slot) => {

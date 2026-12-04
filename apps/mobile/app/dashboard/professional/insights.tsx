@@ -5,11 +5,12 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { FilterPills } from '@/components/filter-pills';
+import { RecoveryState } from '@/components/recovery-state';
 import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
 import { BellButton } from '@/features/notifications/bell-button';
-import { api, type Opportunity, type RequestItem } from '@/lib/api';
+import { api, classifyApiFailure, type ApiFailureKind, type Opportunity, type RequestItem } from '@/lib/api';
 import { t } from '@/i18n';
 
 type DateRange = '30d' | '90d' | 'all';
@@ -65,12 +66,14 @@ export default function ProfessionalInsights() {
   const router = useRouter();
   const [range, setRange] = useState<DateRange>('30d');
   const [data, setData] = useState<InsightsData | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiFailureKind | null>(null);
+  const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     if (!token) return;
-    setFailed(false);
+    setFailure(null);
+    setLoading(true);
     try {
       const [requestResult, opportunityResult, profileResult] = await Promise.all([
         api.getRequests(token),
@@ -82,9 +85,8 @@ export default function ProfessionalInsights() {
       const industries = Array.isArray(profile.industriesAdvised) ? profile.industriesAdvised.filter((value): value is string => typeof value === 'string').map((id) => t(`industry.${id}`)) : [];
       setData({ requests: requestResult.requests, opportunities: opportunityResult.opportunities, advisoryAreas: [...new Set([...expertise, ...industries])] });
       setNow(Date.now());
-    } catch {
-      setFailed(true);
-    }
+    } catch (error) { setFailure(classifyApiFailure(error)); }
+    finally { setLoading(false); }
   }, [token]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
@@ -133,11 +135,8 @@ export default function ProfessionalInsights() {
         <Text style={[type.caption, { color: colors.muted }]}>{t('insights.rangeNote')}</Text>
       </View>
 
-      {failed ? (
-        <View style={{ gap: space.sm }}>
-          <Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text>
-          <Button variant="secondary" label={t('common.retry')} onPress={() => void load()} />
-        </View>
+      {failure ? (
+        <RecoveryState kind={failure} compact onRetry={() => void load()} retrying={loading} />
       ) : data === null ? <ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} /> : (
         <>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>

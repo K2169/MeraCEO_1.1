@@ -2,7 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 
 import { useSession } from '@/features/auth/session-provider';
-import { api, type RequestItem } from '@/lib/api';
+import { api, classifyApiFailure, type ApiFailureKind, type RequestItem } from '@/lib/api';
 
 // Loads the signed-in person's requests whenever the screen comes into view, and runs accept,
 // decline or cancel on one of them. `error` is true when the last action failed.
@@ -11,16 +11,18 @@ export function useRequests() {
   const [requests, setRequests] = useState<RequestItem[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<ApiFailureKind | null>(null);
   const [loading, setLoading] = useState(false);
 
   // Keep failed fetches distinct from a successful empty response.
   const reload = useCallback(async () => {
     if (!token) return;
     setLoading(true);
-    setLoadError(false);
-    try { setRequests((await api.getRequests(token)).requests); }
-    catch { setLoadError(true); }
+    try {
+      setRequests((await api.getRequests(token)).requests);
+      setLoadError(null);
+    }
+    catch (error) { setLoadError(classifyApiFailure(error)); }
     finally { setLoading(false); }
   }, [token]);
 

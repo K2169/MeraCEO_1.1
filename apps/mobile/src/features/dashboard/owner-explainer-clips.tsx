@@ -1,49 +1,30 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEvent } from 'expo';
 import { useFocusEffect } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { useTheme } from '@/components/use-theme';
 import { t } from '@/i18n';
 
-const OWNER_HOME_GUIDE_KEY = 'meraceo.owner-home-guide-dismissed.v1';
 const OWNER_HOME_CLIP = require('@/assets/videos/gif_testing_2.mp4');
 const OWNER_DISCOVERY_CLIP = require('@/assets/videos/gift_testing_1.mp4');
 
-export function OwnerHomeExplainerClip({ onPlaybackChange }: { onPlaybackChange: (playing: boolean) => void }) {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    AsyncStorage.getItem(OWNER_HOME_GUIDE_KEY)
-      .then((value) => { if (active) setVisible(value !== 'dismissed'); })
-      .catch(() => { if (active) setVisible(true); });
-    return () => { active = false; };
-  }, []);
-
-  const dismiss = useCallback(() => {
-    setVisible(false);
-    void AsyncStorage.setItem(OWNER_HOME_GUIDE_KEY, 'dismissed').catch(() => undefined);
-  }, []);
-
-  if (!visible) return null;
+export function OwnerHomeExplainerClip({ onDismiss }: { onDismiss: () => void }) {
   return <ExplainerClip
     source={OWNER_HOME_CLIP}
     title={t('dashboard.ownerHomeClipTitle')}
     body={t('dashboard.ownerHomeClipBody')}
     description={t('dashboard.ownerHomeClipDescription')}
-    onPlaybackChange={onPlaybackChange}
-    onDismiss={dismiss}
+    onDismiss={onDismiss}
   />;
 }
 
-export function OwnerDiscoveryExplainerClip() {
+export function OwnerDiscoveryExplainerClip({ showTitle = true }: { showTitle?: boolean }) {
   return <ExplainerClip
     source={OWNER_DISCOVERY_CLIP}
-    title={t('discover.explainerTitle')}
+    title={showTitle ? t('discover.explainerTitle') : undefined}
     body={t('discover.explainerBody')}
     description={t('discover.explainerDescription')}
   />;
@@ -58,7 +39,7 @@ function ExplainerClip({
   onDismiss,
 }: {
   source: number;
-  title: string;
+  title?: string;
   body: string;
   description: string;
   onPlaybackChange?: (playing: boolean) => void;
@@ -102,7 +83,7 @@ function ExplainerClip({
     <View style={{ padding: space.md, gap: space.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg }}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.sm }}>
         <View style={{ flex: 1, gap: space.xs }}>
-          <Text style={[type.heading, { color: colors.text }]}>{title}</Text>
+          {title ? <Text style={[type.heading, { color: colors.text }]}>{title}</Text> : null}
           <Text style={[type.caption, { color: colors.muted }]}>{body}</Text>
         </View>
         {onDismiss ? (

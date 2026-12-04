@@ -5,10 +5,11 @@ import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Icon } from '@/components/icon';
+import { RecoveryState } from '@/components/recovery-state';
 import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
-import { api, type RequestItem } from '@/lib/api';
+import { api, classifyApiFailure, type ApiFailureKind, type RequestItem } from '@/lib/api';
 import { t } from '@/i18n';
 
 const money = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
@@ -23,11 +24,14 @@ export default function PaymentScreen() {
   const [busy, setBusy] = useState(false);
   const [consented, setConsented] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailure, setLoadFailure] = useState<ApiFailureKind | null>(null);
   const [paid, setPaid] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
+    setLoading(true);
     setError(null);
+    setLoadFailure(null);
     try {
       const result = await api.getRequests(token);
       const found = result.requests.find((request) => request.id === requestId);
@@ -38,8 +42,8 @@ export default function PaymentScreen() {
       setItem(found);
       const paymentStatus = await api.getPaymentStatus(token, found.id).catch(() => ({ paymentStatus: found.payment?.status ?? 'not_started' }));
       setPaid(paymentStatus.paymentStatus === 'paid');
-    } catch {
-      setError(t('payment.loadFailed'));
+    } catch (reason) {
+      setLoadFailure(classifyApiFailure(reason));
     } finally {
       setLoading(false);
     }
@@ -94,6 +98,7 @@ export default function PaymentScreen() {
         : <Button label={amount ? t('payment.payAmount', { amount: money(amount) }) : t('payment.payTestFee')} disabled={!item || !consented || busy || loading} onPress={() => void startPayment()} />
     }>
       {loading ? <ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} /> : null}
+      {loadFailure ? <RecoveryState compact kind={loadFailure} onRetry={() => void load()} retrying={loading} /> : null}
       {error ? <Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{error}</Text> : null}
       {item ? <>
         <View style={{ gap: space.xs }}>

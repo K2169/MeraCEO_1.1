@@ -24,7 +24,7 @@ export function PressSurface({ face, radius, borderColor, onPress, disabled = fa
         {
           backgroundColor: face,
           borderRadius: radius,
-          borderWidth: borderColor ? 1.5 : 0,
+          borderWidth: borderColor ? 1 : 0,
           borderColor,
           opacity: pressed ? 0.85 : 1,
         },

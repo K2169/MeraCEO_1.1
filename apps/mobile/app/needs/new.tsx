@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 
 import { Button } from '@/components/button';
+import { RecoveryState } from '@/components/recovery-state';
 import { Screen } from '@/components/screen';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
 import { NeedEditor } from '@/features/needs/need-editor';
-import { api, type Need } from '@/lib/api';
+import { api, classifyApiFailure, type ApiFailureKind, type Need } from '@/lib/api';
 import { t } from '@/i18n';
 
 // The same owner-only editor creates a need or updates an existing open need.
@@ -19,14 +20,14 @@ export default function NewNeed() {
   const { token } = useSession();
   const [initial, setInitial] = useState<Partial<CreateNeedInput> | null>(null);
   const [existingNeeds, setExistingNeeds] = useState<Need[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiFailureKind | null>(null);
   const [closed, setClosed] = useState(false);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!token) return;
     let stale = false;
-    setFailed(false);
+    setFailure(null);
     setInitial(null);
     setExistingNeeds(null);
     if (edit) {
@@ -35,13 +36,13 @@ export default function NewNeed() {
         setClosed(need.status === 'closed');
         setInitial(need as Partial<CreateNeedInput>);
         setExistingNeeds(needs);
-      }).catch(() => !stale && setFailed(true));
+      }).catch((error) => !stale && setFailure(classifyApiFailure(error)));
     } else {
       Promise.all([api.getProfile(token).catch(() => null), api.getNeeds(token)]).then(([profile, { needs }]) => {
         if (stale) return;
         setInitial(profile ? { industry: profile.data.industry as CreateNeedInput['industry'] } : {});
         setExistingNeeds(needs);
-      }).catch(() => !stale && setFailed(true));
+      }).catch((error) => !stale && setFailure(classifyApiFailure(error)));
     }
     return () => { stale = true; };
   }, [token, edit, retry]);
@@ -60,11 +61,8 @@ export default function NewNeed() {
       </View>
       {closed ? <Text style={[type.body, { color: colors.muted }]}>{t('need.closedBody')}</Text> : initial && existingNeeds ? (
         <NeedEditor key={edit ?? 'new'} initial={initial} existingNeeds={existingNeeds} excludeNeedId={edit} onSave={save} editing={Boolean(edit)} />
-      ) : failed ? (
-        <View style={{ gap: space.md }}>
-          <Text style={[type.body, { color: colors.danger }]}>{t('need.loadFailed')}</Text>
-          <Button label={t('common.retry')} onPress={() => setRetry((value) => value + 1)} />
-        </View>
+      ) : failure ? (
+        <RecoveryState kind={failure} onRetry={() => setRetry((value) => value + 1)} />
       ) : <ActivityIndicator color={colors.primary} />}
     </Screen>
   );

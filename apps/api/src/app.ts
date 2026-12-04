@@ -32,6 +32,7 @@ import type { NotificationRepository, NotificationType } from './notifications/r
 import type { SavedRepository } from './saved/repository.js';
 import { DuplicateNeedError, type NeedRecord, type NeedRepository } from './needs/repository.js';
 import { ActiveRequestExistsError, LegacyScheduleError, occupiedMinutes, SlotConflictError, type RequestRecord, type RequestRepository } from './requests/repository.js';
+import type { RatingRepository } from './ratings/repository.js';
 import type { InterestRecord, InterestRepository } from './opportunity-interest/repository.js';
 import type { OpportunityShortlistRepository } from './opportunity-shortlist/repository.js';
 import type { ProfileRepository } from './profiles/repository.js';
@@ -62,6 +63,7 @@ export interface AppDeps {
   requests: RequestRepository;
   opportunityShortlist: OpportunityShortlistRepository;
   interests?: InterestRepository;
+  ratings?: RatingRepository;
   messages: MessageRepository;
   calls?: CallRepository;
   agora?: { appId: string; appCertificate: string } | null;
@@ -464,7 +466,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
   app.get('/me/export', async (req, reply) => {
     const user = await requireUser(req.headers.authorization, reply);
     if (!user) return reply;
-    const [profile, needs, requests, consents, savedProfessionals, shortlistedOpportunities, interests] = await Promise.all([
+    const [profile, needs, requests, consents, savedProfessionals, shortlistedOpportunities, interests, ratings] = await Promise.all([
       deps.profiles.findByUserId(user.id),
       user.role === 'owner' ? deps.needs.listByOwner(user.id) : Promise.resolve([]),
       user.role === 'owner' ? deps.requests.listByOwner(user.id) : deps.requests.listByProfessional(user.id),
@@ -472,6 +474,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       user.role === 'owner' ? deps.saved.listForOwner(user.id) : Promise.resolve([]),
       user.role === 'professional' ? deps.opportunityShortlist.listForProfessional(user.id) : Promise.resolve([]),
       user.role ? deps.interests?.listForUser(user.id, user.role) : undefined,
+      deps.ratings?.listForUser(user.id),
     ]);
     return {
       exportedAt: new Date().toISOString(),
@@ -483,6 +486,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       savedProfessionals,
       shortlistedOpportunities,
       opportunityInterests: interests ?? [],
+      consultationRatings: ratings ?? [],
     };
   });
 
@@ -493,6 +497,7 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
     if (!user) return reply;
     await deps.requests.deleteForUser(user.id);
     await deps.interests?.deleteForUser(user.id);
+    await deps.ratings?.deleteForUser(user.id);
     await deps.payments?.deleteForUser(user.id);
     await deps.messages.deleteForUser(user.id);
     await deps.calls?.deleteForUser(user.id);
@@ -969,14 +974,17 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       timezone: pro?.timezone ?? null,
       availabilityWindows: pro?.availabilityWindows?.map(({ day, startTime, endTime }) => ({ day, startTime, endTime })) ?? [],
     };
-    const payment = await deps.payments?.findByRequestId(request.id);
+    const [payment, rating] = await Promise.all([
+      deps.payments?.findByRequestId(request.id),
+      request.status === 'completed' ? deps.ratings?.find(request.id, viewer === 'owner' ? request.ownerId : request.professionalId) : undefined,
+    ]);
     const paymentSummary = {
       enabled: request.status === 'accepted' && viewer === 'owner' && Boolean(deps.razorpayTest && deps.razorpayClient && deps.payments),
       status: payment?.status ?? 'not_started',
       amountPaise: payment?.amountPaise ?? deps.razorpayTest?.amountPaise ?? null,
       currency: 'INR' as const,
     };
-    const base = { id: request.id, status: request.status, note: request.note ?? null, createdAt: request.createdAt, scheduledAt: request.scheduledAt ?? null, requestedSchedule: request.requestedSchedule ?? null, pendingSchedule: request.pendingSchedule ?? null, consultation, payment: paymentSummary };
+    const base = { id: request.id, status: request.status, note: request.note ?? null, createdAt: request.createdAt, scheduledAt: request.scheduledAt ?? null, requestedSchedule: request.requestedSchedule ?? null, pendingSchedule: request.pendingSchedule ?? null, consultation, payment: paymentSummary, ...(rating ? { myRating: { stars: rating.stars, comment: rating.comment ?? null } } : {}) };
     if (viewer === 'owner') {
       const photoUrl = proProfile?.photoKey ? await deps.storage.readUrl(proProfile.photoKey) : null;
       return { ...base, need: { id: request.needId, title: need?.title ?? '' }, professional: { id: request.professionalId, name: pro ? professionalPublicName(pro) : '', headline: pro?.headline ?? '', photoUrl } };
@@ -1050,6 +1058,46 @@ export function buildApp(deps: AppDeps, options: { logger?: boolean } = {}) {
       industry: owner.industry, description: owner.description, teamSize: owner.teamSize ?? null,
       photoUrl: profile.photoKey ? await deps.storage.readUrl(profile.photoKey) : null,
     } };
+  });
+
+  app.post('/me/requests/:id/rating', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    if (!deps.ratings) return reply.code(503).send({ error: 'ratings_unavailable' });
+    const { id } = req.params as { id: string };
+    const body = z.object({ stars: z.number().int().min(1).max(5), comment: z.string().trim().max(500).optional() }).safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_rating' });
+    const request = await deps.requests.findById(id);
+    const isOwner = user.role === 'owner' && request?.ownerId === user.id;
+    if (!request || (!isOwner && !(user.role === 'professional' && request.professionalId === user.id))) {
+      return reply.code(404).send({ error: 'request_not_found' });
+    }
+    if (request.status !== 'completed') return reply.code(409).send({ error: 'consultation_not_completed' });
+    const saved = await deps.ratings.save({
+      ...body.data, requestId: id, reviewerId: user.id, recipientId: isOwner ? request.professionalId : request.ownerId,
+      createdAt: new Date(),
+    });
+    return { rating: { stars: saved.stars, comment: saved.comment ?? null } };
+  });
+
+  // Existing contact-sharing consent covers accepted consultations only.
+  app.get('/me/requests/:id/contact-email', async (req, reply) => {
+    const user = await requireUser(req.headers.authorization, reply);
+    if (!user) return reply;
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    const request = await deps.requests.findById(id);
+    const isOwner = user.role === 'owner' && request?.ownerId === user.id;
+    if (!request || (!isOwner && !(user.role === 'professional' && request.professionalId === user.id))) {
+      return reply.code(404).send({ error: 'request_not_found' });
+    }
+    if (request.status !== 'accepted' && request.status !== 'completed') return reply.code(409).send({ error: 'contact_unavailable' });
+    const recipientId = isOwner ? request.professionalId : request.ownerId;
+    const [recipient, consents] = await Promise.all([deps.users.findById(recipientId), deps.consents.listForUser(recipientId)]);
+    if (recipient?.emailVerified !== true || !recipient.email || latestChoices(consents).contact_sharing !== true) {
+      return reply.code(403).send({ error: 'contact_unavailable' });
+    }
+    return { email: recipient.email };
   });
 
   app.post('/me/opportunities/:needId/interest', async (req, reply) => {

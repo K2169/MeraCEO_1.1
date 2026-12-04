@@ -29,6 +29,15 @@ export class ApiError extends Error {
   }
 }
 
+export type ApiFailureKind = 'connection' | 'service' | 'unknown';
+
+// Keep recovery copy specific without exposing raw transport or server errors to people.
+export function classifyApiFailure(error: unknown): ApiFailureKind {
+  if (error instanceof ApiError) return error.status === 408 || error.status === 429 || error.status >= 500 ? 'service' : 'unknown';
+  if (error instanceof Error && (error.name === 'AbortError' || error instanceof TypeError)) return 'connection';
+  return 'unknown';
+}
+
 // Sends one request to the API and returns the JSON. Adds the session token when given.
 async function request<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
@@ -126,6 +135,9 @@ export interface ProfessionalProfile {
 export interface RequestItem {
   id: string;
   status: RequestStatus;
+  kind?: 'interest';
+  myRating?: { stars: number; comment: string | null };
+  proposedFeePaise?: number | null;
   // Optional so older API responses and cached request snapshots remain renderable.
   payment?: {
     enabled: boolean;
@@ -145,7 +157,7 @@ export interface RequestItem {
   };
   need: { id: string; title: string; challenge?: string; expertise?: string[]; budgetBand?: string; format?: string | null } | null;
   professional?: { id: string; name: string; headline: string; photoUrl: string | null };
-  owner?: { name: string; businessName: string; industry: string; city: string; state: string | null; country: string; photoUrl: string | null };
+  owner?: { id?: string; name: string; businessName: string; industry: string; city: string; state: string | null; country: string; photoUrl: string | null };
 }
 
 export interface PaymentOrder {
@@ -159,6 +171,7 @@ export interface PaymentOrder {
 // One open need as shown in a professional's opportunity feed.
 export interface Opportunity {
   id: string;
+  interest?: { id: string; status: RequestStatus };
   title: string;
   challenge: string;
   timeline?: string | null;
@@ -166,14 +179,21 @@ export interface Opportunity {
   industry: string;
   budgetBand?: string | null;
   format: string | null;
-  business: { name: string; city: string; state: string | null; country: string; photoUrl: string | null };
+  business: { id?: string; name: string; city: string; state: string | null; country: string; photoUrl: string | null };
   score: number;
   reasons: ('expertise' | 'industry' | 'budget' | 'format' | 'business_profile')[];
   matchedExpertise: string[];
 }
 
 // An opportunity detail uses public business context only and never includes owner contact information.
-export interface OpportunityDetail extends Opportunity {
+export type BusinessProfile = Opportunity['business'] & {
+  industry: string;
+  description: string;
+};
+
+export interface OpportunityDetail extends Omit<Opportunity, 'interest'> {
+  // An omitted field identifies API versions without proposals.
+  interest?: Opportunity['interest'] | null;
   goals: string | null;
   business: Opportunity['business'] & {
     industry: string;
@@ -213,7 +233,7 @@ function queryString(params: SearchParams): string {
 // One line in the notification list.
 export interface AppNotification {
   id: string;
-  type: 'request_received' | 'request_accepted' | 'request_declined' | 'request_cancelled' | 'consultation_scheduled' | 'consultation_completed' | 'payment_confirmed' | 'message_received';
+  type: 'request_received' | 'request_accepted' | 'request_declined' | 'request_cancelled' | 'consultation_scheduled' | 'consultation_completed' | 'payment_confirmed' | 'message_received' | 'interest_received' | 'interest_accepted' | 'interest_declined';
   requestId: string;
   actorName: string;
   needTitle: string;
@@ -286,6 +306,12 @@ export const api = {
   unsaveProfessional: (token: string, id: string) => request<Record<string, never>>('DELETE', `/me/saved/${id}`, { token }),
   sendRequest: (token: string, input: { needId: string; professionalId: string; note?: string; startsAt: string }) =>
     request<RequestItem>('POST', '/me/requests', { token, body: input }),
+  getBusiness: (token: string, id: string, context: { requestId?: string; needId?: string }) =>
+    request<{ business: BusinessProfile }>('GET', `/me/businesses/${encodeURIComponent(id)}${queryString(context)}`, { token }),
+  rateConsultation: (token: string, id: string, stars: number, comment: string) =>
+    request<{ rating: NonNullable<RequestItem['myRating']> }>('POST', `/me/requests/${id}/rating`, { token, body: { stars, comment } }),
+  getContactEmail: (token: string, id: string) =>
+    request<{ email: string }>('GET', `/me/requests/${id}/contact-email`, { token }),
   getRequests: (token: string) => request<{ requests: RequestItem[] }>('GET', '/me/requests', { token }),
   getConversations: (token: string) => request<{ conversations: Conversation[] }>('GET', '/me/conversations', { token }),
   getMessages: (token: string, requestId: string) => request<{ request: RequestItem; messages: ChatMessage[] }>('GET', `/me/requests/${requestId}/messages`, { token }),
@@ -312,6 +338,12 @@ export const api = {
   getOpportunityShortlist: (token: string) => request<{ ids: string[] }>('GET', '/me/opportunity-shortlist', { token }),
   addOpportunityShortlist: (token: string, id: string) => request<Record<string, never>>('PUT', `/me/opportunity-shortlist/${id}`, { token }),
   removeOpportunityShortlist: (token: string, id: string) => request<Record<string, never>>('DELETE', `/me/opportunity-shortlist/${id}`, { token }),
+  sendOpportunityInterest: (token: string, needId: string, body: { note: string; proposedFeePaise?: number }) =>
+    request<{ interest: RequestItem }>('POST', `/me/opportunities/${needId}/interest`, { token, body }),
+  getOpportunityInterests: (token: string) =>
+    request<{ interests: RequestItem[] }>('GET', '/me/opportunity-interests', { token }),
+  respondToOpportunityInterest: (token: string, id: string, action: 'accept' | 'decline') =>
+    request<{ interest: RequestItem }>('POST', `/me/opportunity-interests/${id}/action`, { token, body: { action } }),
   getOpportunity: (token: string, id: string) => request<{ opportunity: OpportunityDetail }>('GET', `/me/opportunities/${id}`, { token }),
   searchProfessionals: (token: string, params: SearchParams = {}) =>
     request<{ professionals: Match[] }>('GET', `/me/professionals${queryString(params)}`, { token }),
@@ -320,6 +352,8 @@ export const api = {
   reportProblem: (token: string, input: { category: GrievanceCategory; message: string; requestId?: string; idempotencyKey: string }) =>
     request<{ id: string; status: 'received' }>('POST', '/me/grievances', { token, body: input }),
   getUnread: (token: string) => request<{ unread: number }>('GET', '/me/notifications/unread', { token }),
+  markNotificationRead: (token: string, id: string) =>
+    request<{ unread: number }>('POST', `/me/notifications/${encodeURIComponent(id)}/read`, { token, body: {} }),
   markNotificationsRead: (token: string) => request<{ unread: number }>('POST', '/me/notifications/read', { token, body: {} }),
   presignUpload: (token: string, kind: 'photo' | 'logo', contentType: string) =>
     request<{ uploadUrl: string; key: string; expiresIn: number }>('POST', '/uploads/presign', { token, body: { kind, contentType } }),

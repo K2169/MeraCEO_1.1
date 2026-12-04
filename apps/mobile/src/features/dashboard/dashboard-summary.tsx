@@ -2,9 +2,10 @@ import { type Href, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Button } from '@/components/button';
+import { RecoveryState } from '@/components/recovery-state';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
-import { api, type RequestItem } from '@/lib/api';
+import { api, classifyApiFailure, type ApiFailureKind, type RequestItem } from '@/lib/api';
 import { t } from '@/i18n';
 
 // Role dashboards use actual participant records, never illustrative activity metrics.
@@ -13,18 +14,19 @@ export function DashboardSummary({ role, openNeeds }: { role: 'owner' | 'profess
   const { token } = useSession();
   const router = useRouter();
   const [requests, setRequests] = useState<RequestItem[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiFailureKind | null>(null);
+  const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const loadRequests = useCallback(async () => {
     if (!token) return;
-    setFailed(false);
+    setFailure(null);
+    setLoading(true);
     try {
       const result = await api.getRequests(token);
       setRequests(result.requests);
       setNow(Date.now());
-    } catch {
-      setFailed(true);
-    }
+    } catch (error) { setFailure(classifyApiFailure(error)); }
+    finally { setLoading(false); }
   }, [token]);
   useFocusEffect(useCallback(() => { void loadRequests(); }, [loadRequests]));
   const base = `/dashboard/${role}`;
@@ -36,7 +38,8 @@ export function DashboardSummary({ role, openNeeds }: { role: 'owner' | 'profess
     { label: t('dashboard.upcomingConsultations'), count: upcoming?.length, href: `${base}/consultations` },
   ];
   return <View style={{ gap: space.md }}>
-    {failed ? <Button variant="secondary" label={t('common.retry')} onPress={() => void loadRequests()} /> : requests === null ? <ActivityIndicator color={colors.primary} /> : <>
+    {failure ? <RecoveryState compact kind={failure} onRetry={() => void loadRequests()} retrying={loading} /> : null}
+    {requests === null ? (failure ? null : <ActivityIndicator color={colors.primary} />) : <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
         {metrics.map((metric) => <Pressable key={metric.href + metric.label} accessibilityRole="button" accessibilityLabel={`${metric.label}: ${metric.count ?? 0}`} onPress={() => router.push(metric.href as Href)} style={({ pressed }) => ({ flex: 1, minWidth: 90, minHeight: 84, padding: space.md, gap: space.xs, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, opacity: pressed ? 0.7 : 1 })}>
           <Text style={[type.heading, { color: colors.primary }]}>{metric.count}</Text>

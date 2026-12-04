@@ -10,6 +10,7 @@ import { Input } from '@/components/input';
 import { LocationFields } from '@/components/location-fields';
 import { OptionChips } from '@/components/option-chips';
 import { Screen } from '@/components/screen';
+import { RecoveryState } from '@/components/recovery-state';
 import { ScrollBody } from '@/components/scroll-body';
 import { SelectField } from '@/components/select-field';
 import { OnboardingStepper } from '@/components/onboarding-stepper';
@@ -226,7 +227,7 @@ export function OwnerOnboardingFlow({ onComplete, initial }: { onComplete: () =>
     }
   }
 
-  if (!loaded) return <Screen scroll={false}>{loadFailed ? <View style={{ gap: space.md }}><Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text><Button label={t('common.retry')} onPress={() => setLoadAttempt((value) => value + 1)} /></View> : <ActivityIndicator color={colors.primary} />}</Screen>;
+  if (!loaded) return <Screen scroll={false}>{loadFailed ? <RecoveryState onRetry={() => setLoadAttempt((value) => value + 1)} /> : <ActivityIndicator color={colors.primary} />}</Screen>;
   const current = STEPS[step]!;
   const isLast = step === STEPS.length - 1;
   // A small helper for the many pick-from-a-list fields.

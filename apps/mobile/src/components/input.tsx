@@ -34,11 +34,11 @@ export function Input({ label, value, onChangeText, placeholder, error, helper, 
         autoCapitalize={autoCapitalize}
         maxLength={maxLength}
         style={{
-          fontSize: 16,
+          fontSize: type.body.fontSize,
           fontFamily: type.body.fontFamily,
           color: colors.text,
           backgroundColor: colors.surface,
-          borderWidth: 1.5,
+          borderWidth: 1,
           borderColor: error ? colors.danger : colors.border,
           borderRadius: radius.md,
           paddingHorizontal: space.lg,

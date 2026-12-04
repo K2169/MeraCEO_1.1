@@ -1,7 +1,7 @@
 import {
-  Award, Bell, Bookmark, Briefcase, Building2, Calendar, Camera, Check, ChevronDown, ChevronRight, CircleCheck, CircleMinus, House, Volume2, VolumeX,
-  CircleUser, CircleX, CloudUpload, Compass, Download, Eye, EyeOff, GraduationCap, Image, Info, Lock, LogOut, MapPin, Mail, ArrowLeft, Video, Mic, MicOff, RefreshCw,
-  ArrowRight, Phone, Pause, Play, Plus, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, Star, Store, Target, Trash2, TrendingUp, User, Users, Circle,
+  Award, Bell, Bookmark, Briefcase, Building2, Calendar, Camera, Check, CheckCheck, ChevronDown, ChevronRight, CircleCheck, CircleMinus, House, Volume2, VolumeX,
+  CircleHelp, CircleUser, CircleX, Clock, CloudUpload, Compass, Download, Eye, EyeOff, GraduationCap, Image, Info, Lock, LogOut, MapPin, Mail, ArrowLeft, Video, Mic, MicOff, RefreshCw,
+  ArrowRight, Phone, Pause, Play, Plus, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, Star, Store, Target, Trash2, TrendingUp, User, Users, Circle, WifiOff,
 } from 'lucide-react-native';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import type { ComponentType } from 'react';
@@ -13,13 +13,16 @@ const ICONS = {
   'arrow-back': ArrowLeft,
   'arrow-forward': ArrowRight,
   'home-outline': House,
+  'help-circle-outline': CircleHelp,
   'briefcase-outline': Briefcase,
   bookmark: Bookmark,
   business: Building2,
   'calendar-outline': Calendar,
+  'time-outline': Clock,
   'call-outline': Phone,
   camera: Camera,
   checkmark: Check,
+  'checkmark-done': CheckCheck,
   'checkmark-circle': CircleCheck,
   'checkmark-circle-outline': CircleCheck,
   'ellipse-outline': Circle,
@@ -62,6 +65,7 @@ const ICONS = {
   'videocam-outline': Video,
   'volume-high': Volume2,
   'volume-mute': VolumeX,
+  'wifi-off': WifiOff,
   users: Users,
   search: Search,
   'search-outline': Search,
@@ -76,6 +80,7 @@ export type IconName = keyof typeof ICONS;
 // Font Awesome 6 solid glyphs are used where the design calls for a true filled icon.
 // This avoids faking a fill on Lucide's stroke-only paths.
 const SOLID_ICONS: Partial<Record<IconName, string>> = {
+  'paper-plane-outline': 'paper-plane',
   'calendar-outline': 'calendar-days',
   person: 'user',
   'person-outline': 'user',

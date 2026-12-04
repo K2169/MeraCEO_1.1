@@ -7,7 +7,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'MeraCEO',
   slug: 'meraceo',
-  version: '0.1.0',
+  version: '1.1.0',
   owner: 'shksalman_dev',
   scheme: 'meraceo',
   orientation: 'portrait',
@@ -18,15 +18,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     supportsTablet: false,
     infoPlist: {
       NSCameraUsageDescription: 'MeraCEO uses your camera during one-to-one consultation calls.',
-      NSMicrophoneUsageDescription: 'MeraCEO uses your microphone during one-to-one consultation calls.',
+      NSMicrophoneUsageDescription: 'MeraCEO uses your microphone for consultation calls and chat dictation.',
     },
   },
   android: {
     package: BUNDLE_ID,
+    versionCode: 5,
     permissions: ['CAMERA', 'RECORD_AUDIO'],
     adaptiveIcon: {
       backgroundColor: '#FFFFFF',
       foregroundImage: './assets/images/android-icon-foreground.png',
+      monochromeImage: './assets/images/android-icon-monochrome.png',
     },
   },
   web: {
@@ -35,7 +37,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     favicon: './assets/images/favicon.png',
   },
   plugins: [
+    './plugins/with-android-launcher-background',
     'expo-router',
+    ['expo-speech-recognition', {
+      speechRecognitionPermission: 'MeraCEO turns speech into an editable chat draft when you tap the microphone.',
+      androidSpeechServicePackages: ['com.google.android.googlequicksearchbox', 'com.google.android.tts', 'com.google.android.as'],
+    }],
     [
       'expo-image-picker',
       {

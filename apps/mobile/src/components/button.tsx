@@ -1,5 +1,7 @@
 import { Pressable, Text, View } from 'react-native';
 
+import { touchFeedback } from '@/lib/haptics';
+
 import { Icon } from './icon';
 import { PressSurface } from './press-surface';
 import { fontFamily } from './theme';
@@ -30,11 +32,15 @@ export function Button({ label, labelPrefix, tone = 'brand', onPress, variant = 
   const actionText = tone === 'green' ? colors.solidText : colors.primaryText;
   const actionInk = tone === 'green' ? colors.accentText : colors.primary;
   const textColor = disabled ? colors.disabledText : isDanger ? colors.solidText : isPrimary ? actionText : actionInk;
-  const labelStyle = { color: textColor, fontSize: small ? 14 : 16, fontFamily: fontFamily.semibold };
+  const labelStyle = { color: textColor, fontSize: small ? 14 : 15, fontFamily: fontFamily.semibold };
+  const handlePress = () => {
+    touchFeedback('press');
+    onPress();
+  };
 
   if (variant === 'ghost') {
     return (
-      <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+      <Pressable accessibilityRole="button" disabled={disabled} onPress={handlePress} style={({ pressed }) => ({ minHeight: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1 })}>
         <Text style={labelStyle}>{label}</Text>
       </Pressable>
     );
@@ -45,7 +51,7 @@ export function Button({ label, labelPrefix, tone = 'brand', onPress, variant = 
       face={disabled ? colors.disabledFace : isDanger ? colors.danger : isPrimary ? actionFill : colors.surface}
       borderColor={disabled ? undefined : variant === 'outline' ? actionInk : variant === 'secondary' ? colors.border : undefined}
       radius={pill ? radius.pill : radius.md}
-      onPress={onPress}
+      onPress={handlePress}
       disabled={disabled}
       style={{ minHeight: minHeight ?? (small ? 48 : 52), paddingHorizontal: small ? 16 : 20, alignItems: 'center', justifyContent: 'center' }}
     >

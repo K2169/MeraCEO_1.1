@@ -1,5 +1,7 @@
 import { Animated, Pressable, Text, View } from 'react-native';
 
+import { touchFeedback } from '@/lib/haptics';
+
 import { Icon } from './icon';
 import { useSelectFade } from './use-select-fade';
 import { useTheme } from './use-theme';
@@ -28,7 +30,10 @@ export function Checkbox({ label, description, badge, checked, onChange }: Check
       accessibilityRole="checkbox"
       accessibilityState={{ checked }}
       accessibilityLabel={description ? `${label}. ${description}` : label}
-      onPress={() => onChange(!checked)}
+      onPress={() => {
+        touchFeedback('selection');
+        onChange(!checked);
+      }}
     >
       <Animated.View
         style={{
@@ -57,7 +62,7 @@ export function Checkbox({ label, description, badge, checked, onChange }: Check
       >
         {/* The tick is always there, and fades in with the box fill, so nothing shifts */}
         <Animated.View style={{ opacity: fade }}>
-          <Icon name="checkmark" size={18} color="#FFFFFF" />
+          <Icon name="checkmark" size={18} color={colors.solidText} />
         </Animated.View>
       </Animated.View>
       <View style={{ flex: 1, gap: 2 }}>

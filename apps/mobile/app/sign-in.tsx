@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
@@ -6,6 +5,7 @@ import { Pressable, Text, TextInput, View } from 'react-native';
 import { Button } from '@/components/button';
 import { GoogleButton } from '@/components/google-button';
 import { Icon } from '@/components/icon';
+import { SharmajiHero } from '@/components/sharmaji-hero';
 import { Screen } from '@/components/screen';
 import { useTheme } from '@/components/use-theme';
 import { progress } from '@/features/auth/progress-store';
@@ -21,11 +21,6 @@ const roleIcons: Record<Role, 'storefront' | 'person-outline'> = {
   owner: 'storefront',
   professional: 'person-outline',
 };
-const heroArt = {
-  owner: require('../assets/p2-owner-hero-source.jpg'),
-  professional: require('../assets/p2-professional-hero-source.jpg'),
-};
-
 // P2: role-aware login. Google uses the verified server flow; password and OTP
 // stay visibly unavailable until the API and delivery provider support them.
 export default function SignInScreen() {
@@ -110,18 +105,7 @@ export default function SignInScreen() {
   return (
     <Screen scroll>
       <View style={{ gap: space.md }}>
-        <View style={{ marginHorizontal: -space.xl, marginTop: -space.lg, backgroundColor: colors.background }}>
-          <View style={{ width: '100%', aspectRatio: 900 / 680, overflow: 'hidden', backgroundColor: colors.surface }}>
-            <Image
-              source={heroArt[role]}
-              style={{ width: '100%', aspectRatio: role === 'professional' ? 900 / 640 : 900 / 680 }}
-              contentFit="cover"
-              contentPosition="top"
-              accessible
-              accessibilityLabel={t('welcome.heroDescription')}
-            />
-          </View>
-        </View>
+        <SharmajiHero role={role} access title={t(intent === 'signup' ? 'welcome.createAccount' : 'auth.login')} />
 
         <View style={{ flexDirection: 'row', gap: space.xs }}>
           {roles.map((item) => {

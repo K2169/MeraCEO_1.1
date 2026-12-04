@@ -5,6 +5,7 @@ import { ActivityIndicator, Share, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { Button } from '@/components/button';
 import { SelectField } from '@/components/select-field';
+import { RecoveryState } from '@/components/recovery-state';
 import { TabScreen } from '@/components/tab-screen';
 import { SettingsGroup, SettingsRow } from '@/components/settings-list';
 import { useTheme } from '@/components/use-theme';
@@ -156,10 +157,7 @@ export function SettingsScreen() {
               />
             ))
           : loadFailed ? (
-            <View style={{ padding: space.lg, gap: space.md }}>
-              <Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('settings.loadFailed')}</Text>
-              <Button label={t('common.retry')} onPress={() => void loadChoices()} />
-            </View>
+            <View style={{ padding: space.lg }}><RecoveryState compact onRetry={() => void loadChoices()} /></View>
           ) : <ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} style={{ padding: space.lg }} />}
       </SettingsGroup>
 

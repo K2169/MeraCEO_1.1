@@ -5,11 +5,12 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { Button } from '@/components/button';
 import { EmptyState } from '@/components/empty-state';
+import { RecoveryState } from '@/components/recovery-state';
 import { Screen } from '@/components/screen';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
 import { MatchCard } from '@/features/needs/match-card';
-import { api, type Match, type Need } from '@/lib/api';
+import { api, classifyApiFailure, type ApiFailureKind, type Match, type Need } from '@/lib/api';
 import { t } from '@/i18n';
 
 // Owner need details retain closed records while removing new matching actions.
@@ -20,7 +21,7 @@ export default function NeedMatches() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [need, setNeed] = useState<Need | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiFailureKind | null>(null);
   const [retry, setRetry] = useState(0);
   const [confirmClose, setConfirmClose] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -30,12 +31,11 @@ export default function NeedMatches() {
   useFocusEffect(useCallback(() => {
     if (!token || !id) return;
     let stale = false;
-    setFailed(false);
-    setNeed(null);
+    setFailure(null);
     api.getNeed(token, id).then(async (record) => {
       const list = record.status === 'open' ? (await api.getMatches(token, id)).matches : [];
       if (!stale) { setNeed(record); setMatches(list); }
-    }).catch(() => !stale && setFailed(true));
+    }).catch((error) => !stale && setFailure(classifyApiFailure(error)));
     return () => { stale = true; };
   }, [token, id, retry]));
 
@@ -55,6 +55,7 @@ export default function NeedMatches() {
 
   return (
     <Screen back>
+      {need && failure ? <RecoveryState compact kind={failure} onRetry={() => setRetry((value) => value + 1)} /> : null}
       {need ? (
         <>
           <View style={{ gap: space.md }}>
@@ -78,11 +79,8 @@ export default function NeedMatches() {
             </View>
           ) : null}
         </>
-      ) : failed ? (
-        <View style={{ gap: space.md }}>
-          <Text style={[type.body, { color: colors.danger }]}>{t('need.loadFailed')}</Text>
-          <Button label={t('common.retry')} onPress={() => setRetry((value) => value + 1)} />
-        </View>
+      ) : failure ? (
+        <RecoveryState kind={failure} onRetry={() => setRetry((value) => value + 1)} />
       ) : <ActivityIndicator color={colors.primary} />}
       <BottomSheet visible={confirmClose} onClose={() => { if (!closing) setConfirmClose(false); }} title={t('need.closeTitle')}>
         <View style={{ gap: space.md }}>

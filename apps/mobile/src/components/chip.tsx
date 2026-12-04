@@ -13,7 +13,7 @@ interface ChipProps {
 
 // A rounded pill you can tap. Unselected options stay white with an outline; selected options fade to blue and show a tick.
 export function Chip({ label, selected = false, disabled = false, onPress }: ChipProps) {
-  const { colors, radius, space } = useTheme();
+  const { colors, radius, space, type } = useTheme();
   // 0 = not selected, 1 = selected. The background and label colours fade between the two.
   const fade = useSelectFade(selected);
   const background = fade.interpolate({ inputRange: [0, 1], outputRange: [disabled ? colors.disabledFace : colors.surface, colors.primary] });
@@ -23,7 +23,7 @@ export function Chip({ label, selected = false, disabled = false, onPress }: Chi
     <Pressable accessibilityRole={onPress ? 'button' : 'text'} accessibilityState={{ selected, disabled }} disabled={!onPress || disabled} onPress={onPress}>
       <Animated.View
         style={{
-          minHeight: 48,
+          minHeight: 44,
           flexDirection: 'row',
           alignItems: 'center',
           gap: space.xs,
@@ -35,7 +35,7 @@ export function Chip({ label, selected = false, disabled = false, onPress }: Chi
         }}
       >
         {selected ? <Icon name="checkmark" size={14} color={colors.primaryText} /> : null}
-        <Animated.Text style={{ fontSize: 14, fontFamily: 'DMSans_600SemiBold', color: labelColor }}>{label}</Animated.Text>
+        <Animated.Text style={{ fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontFamily: 'DMSans_500Medium', color: labelColor }}>{label}</Animated.Text>
       </Animated.View>
     </Pressable>
   );

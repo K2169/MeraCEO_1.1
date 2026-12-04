@@ -1,6 +1,6 @@
-import { RequestsScreen } from '@/features/requests/requests-screen';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 
-// Professional's Consultations tab: accepted requests.
-export default function ProfessionalConsultations() {
-  return <RequestsScreen viewer="professional" section="consultations" />;
+export default function ConsultationsRedirect() {
+  const { requestId } = useLocalSearchParams<{ requestId?: string }>();
+  return <Redirect href={{ pathname: '/dashboard/professional/requests', params: { section: 'consultations', ...(requestId ? { requestId } : {}) } }} />;
 }

@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 
 import { initializePreferences, usePreferences } from '@/features/settings/preferences';
 import { SessionProvider } from '@/features/auth/session-provider';
+import { ForegroundNotifications } from '@/features/notifications/unread-store';
 import { IncomingCallListener } from '@/features/messages/incoming-call-listener';
 import { ToastProvider } from '@/components/toast';
 
@@ -46,6 +47,7 @@ export default function RootLayout() {
     <SessionProvider>
       <ToastProvider key={preferences.language}>
         <IncomingCallListener />
+        <ForegroundNotifications />
         <StatusBar style="auto" />
         <Stack screenOptions={{ headerShown: false, animation: 'fade' }} />
       </ToastProvider>

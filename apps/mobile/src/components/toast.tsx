@@ -9,15 +9,18 @@ import { t } from '@/i18n';
 
 export type ToastVariant = 'success' | 'error' | 'info';
 
+type ToastAction = { detail?: string; icon?: IconName; onPress: () => void };
+
 type ToastItem = {
   id: number;
   message: string;
   variant: ToastVariant;
   duration: number;
+  action?: ToastAction;
 };
 
 type ToastContextValue = {
-  showToast: (message: string, variant?: ToastVariant, duration?: number) => void;
+  showToast: (message: string, variant?: ToastVariant, duration?: number, action?: ToastAction) => void;
 };
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -38,9 +41,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(-10)).current;
 
-  const showToast = useCallback((message: string, variant: ToastVariant = 'info', duration = DEFAULT_DURATION[variant]) => {
+  const showToast = useCallback((message: string, variant: ToastVariant = 'info', duration = DEFAULT_DURATION[variant], action?: ToastAction) => {
     if (!message.trim()) return;
-    setToast({ id: ++nextId.current, message, variant, duration });
+    setToast({ id: ++nextId.current, message, variant, duration, action });
   }, []);
 
   const dismiss = useCallback((id: number) => {
@@ -72,7 +75,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         Animated.spring(translateY, { toValue: 0, damping: 18, stiffness: 220, useNativeDriver: true }),
       ]).start();
     }
-    AccessibilityInfo.announceForAccessibility(toast.message);
+    AccessibilityInfo.announceForAccessibility([toast.message, toast.action?.detail].filter(Boolean).join(`. `));
     timer.current = setTimeout(() => dismiss(toast.id), toast.duration);
     return () => {
       if (timer.current) clearTimeout(timer.current);
@@ -90,7 +93,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toast ? (
           <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + space.md, left: space.md, right: space.md, zIndex: 1000, elevation: 1000 }}>
             <Animated.View
-              accessible
+              accessible={!toast.action}
               accessibilityLiveRegion="polite"
               style={{
                 minHeight: 60,
@@ -109,9 +112,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               }}
             >
               <View pointerEvents="none" style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: statusSoft }}>
-                {status ? <Icon name={status.icon} size={20} color={statusColor} /> : null}
+                {status ? <Icon name={toast.action?.icon ?? status.icon} size={20} color={statusColor} /> : null}
               </View>
-              <Text style={[type.body, { color: colors.text, flex: 1, flexShrink: 1 }]}>{toast.message}</Text>
+              {toast.action ? (
+                <Pressable accessibilityRole="button" onPress={() => { dismiss(toast.id); toast.action?.onPress(); }}
+                  style={{ flex: 1, minHeight: 48, justifyContent: 'center', paddingVertical: space.sm }}>
+                  <Text numberOfLines={2} style={[type.heading, { color: colors.text }]}>{toast.message}</Text>
+                  {toast.action.detail ? <Text numberOfLines={1} style={[type.footnote, { color: colors.muted }]}>{toast.action.detail}</Text> : null}
+                </Pressable>
+              ) : <Text style={[type.body, { color: colors.text, flex: 1, flexShrink: 1 }]}>{toast.message}</Text>}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t('common.dismissNotification')}

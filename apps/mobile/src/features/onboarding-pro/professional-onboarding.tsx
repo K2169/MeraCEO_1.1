@@ -6,10 +6,12 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Button } from '@/components/button';
 import { Checkbox } from '@/components/checkbox';
 import { DateOfBirthPicker } from '@/components/date-of-birth-picker';
+import { ClockPicker } from '@/components/clock-picker';
 import { Input } from '@/components/input';
 import { LocationFields } from '@/components/location-fields';
 import { OptionChips } from '@/components/option-chips';
 import { Screen } from '@/components/screen';
+import { RecoveryState } from '@/components/recovery-state';
 import { ScrollBody } from '@/components/scroll-body';
 import { SelectField } from '@/components/select-field';
 import { OnboardingStepper } from '@/components/onboarding-stepper';
@@ -312,10 +314,7 @@ export function ProfessionalOnboardingFlow({ onComplete, initial }: { onComplete
   if (!loaded) return (
     <Screen scroll={false}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md }}>
-        {loadFailed ? <>
-          <Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text>
-          <Button label={t('common.retry')} onPress={() => { setLoadFailed(false); setLoadAttempt((attempt) => attempt + 1); }} />
-        </> : <ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} />}
+        {loadFailed ? <RecoveryState onRetry={() => { setLoadFailed(false); setLoadAttempt((attempt) => attempt + 1); }} /> : <ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} />}
       </View>
     </Screen>
   );
@@ -486,8 +485,8 @@ export function ProfessionalOnboardingFlow({ onComplete, initial }: { onComplete
                 {(draft.availabilityWindows ?? []).map((window, index) => (
                   <View key={window.id} style={{ gap: space.md, padding: space.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md }}>
                     <SelectField label={t('pro.availableDay')} placeholder={t('common.select2')} options={dayOptions()} value={window.day} onChange={(day) => setAvailabilityWindows((draft.availabilityWindows ?? []).map((item, i) => i === index ? { ...item, day } : item))} error={pathError(`availabilityWindows.${index}.day`)} />
-                    <Input label={t('pro.startTime')} placeholder="09:00" value={window.startTime} onChangeText={(startTime) => setAvailabilityWindows((draft.availabilityWindows ?? []).map((item, i) => i === index ? { ...item, startTime } : item))} error={pathError(`availabilityWindows.${index}.startTime`)} />
-                    <Input label={t('pro.endTime')} placeholder="17:00" value={window.endTime} onChangeText={(endTime) => setAvailabilityWindows((draft.availabilityWindows ?? []).map((item, i) => i === index ? { ...item, endTime } : item))} error={pathError(`availabilityWindows.${index}.endTime`)} />
+                    <ClockPicker label={t('pro.startTime')} value={window.startTime} onSelect={(startTime) => setAvailabilityWindows((draft.availabilityWindows ?? []).map((item, i) => i === index ? { ...item, startTime } : item))} error={pathError(`availabilityWindows.${index}.startTime`)} />
+                    <ClockPicker label={t('pro.endTime')} value={window.endTime} onSelect={(endTime) => setAvailabilityWindows((draft.availabilityWindows ?? []).map((item, i) => i === index ? { ...item, endTime } : item))} error={pathError(`availabilityWindows.${index}.endTime`)} />
                     <TextActionButton label={t('pro.removeEntry')} destructive onPress={() => setAvailabilityWindows((draft.availabilityWindows ?? []).filter((_, i) => i !== index))} />
                   </View>
                 ))}

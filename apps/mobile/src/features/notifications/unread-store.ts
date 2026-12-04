@@ -1,5 +1,10 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { usePathname, useRouter } from 'expo-router';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 
+import { AppState } from 'react-native';
+
+import { useToast } from '@/components/toast';
+import { notificationPresentation } from '@/features/notifications/notification-presentation';
 import { useSession } from '@/features/auth/session-provider';
 import { api } from '@/lib/api';
 
@@ -25,15 +30,48 @@ export function useUnread(): number {
   );
 }
 
-// Asks the server for the unread number now and every 20 seconds while this is mounted. Put it in the tab
-// layout, so it runs for as long as the person is in the app. (Real push messages need a Firebase project.)
+// Only newly delivered notifications produce a banner. The first poll seeds the visible inbox state.
 export function useUnreadPolling() {
-  const { token } = useSession();
+  const { token, user } = useSession();
+  const { showToast } = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
+  const path = useRef(pathname);
+  useEffect(() => { path.current = pathname; }, [pathname]);
+
   useEffect(() => {
-    if (!token) return;
-    const load = () => api.getUnread(token).then((r) => setUnread(r.unread)).catch(() => undefined);
-    load();
-    const id = setInterval(load, 20000);
-    return () => clearInterval(id);
-  }, [token]);
+    if (!token || !user?.role) { setUnread(0); return; }
+    const role = user.role;
+    let active = true;
+    let loading = false;
+    let latest: Set<string> | null = null;
+    const load = async () => {
+      if (!active || loading || AppState.currentState !== 'active') return;
+      loading = true;
+      try {
+        const { unread, notifications } = await api.getNotifications(token);
+        if (!active) return;
+        setUnread(unread);
+        const next = latest && notifications.find((item) => !item.readAt && !latest?.has(item.id));
+        latest = new Set(notifications.map((item) => item.id));
+        if (!next || path.current === '/notifications' || path.current === `/messages/${next.requestId}`) return;
+        const item = notificationPresentation(next, role);
+        showToast(item.title, 'info', 6000, { detail: item.detail, icon: item.icon, onPress: () => {
+          void api.markNotificationRead(token, next.id).then((result) => setUnread(result.unread)).catch(() => undefined);
+          router.push(item.href);
+        } });
+      } catch {
+        // The inbox can still be opened to retry.
+      } finally { loading = false; }
+    };
+    void load();
+    const timer = setInterval(() => void load(), 12000);
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void load(); });
+    return () => { active = false; clearInterval(timer); subscription.remove(); };
+  }, [token, user?.role, showToast, router]);
+}
+
+export function ForegroundNotifications() {
+  useUnreadPolling();
+  return null;
 }

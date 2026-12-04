@@ -1,12 +1,13 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api, ApiError, type Me } from '@/lib/api';
+import { api, ApiError, classifyApiFailure, type ApiFailureKind, type Me } from '@/lib/api';
 
 import { clearSessionToken, loadSessionToken, saveSessionToken } from './session-store';
 
 interface SessionValue {
   loading: boolean;
   initializationFailed: boolean;
+  initializationFailureKind: ApiFailureKind;
   retryInitialization: () => Promise<void>;
   token: string | null;
   user: Me | null;
@@ -23,6 +24,7 @@ const SessionContext = createContext<SessionValue | null>(null);
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [initializationFailed, setInitializationFailed] = useState(false);
+  const [initializationFailureKind, setInitializationFailureKind] = useState<ApiFailureKind>('unknown');
   const initializing = useRef(false);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<Me | null>(null);
@@ -48,6 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     initializing.current = true;
     setLoading(true);
     setInitializationFailed(false);
+    setInitializationFailureKind('unknown');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
@@ -65,7 +68,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           await clearSessionToken();
         }
       }
-    } catch {
+    } catch (error) {
+      setInitializationFailureKind(classifyApiFailure(error));
       setInitializationFailed(true);
     } finally {
       clearTimeout(timeout);
@@ -97,8 +101,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ loading, initializationFailed, retryInitialization, token, user, startSession, refresh, signOut }),
-    [loading, initializationFailed, retryInitialization, token, user, startSession, refresh, signOut],
+    () => ({ loading, initializationFailed, initializationFailureKind, retryInitialization, token, user, startSession, refresh, signOut }),
+    [loading, initializationFailed, initializationFailureKind, retryInitialization, token, user, startSession, refresh, signOut],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

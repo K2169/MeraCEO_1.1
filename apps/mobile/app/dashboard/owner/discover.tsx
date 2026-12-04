@@ -1,138 +1,183 @@
 import { EXPERTISE_IDS, type ExpertiseId } from '@meraceo/shared';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
 
-import { Button } from '@/components/button';
-import { Icon } from '@/components/icon';
+import { BottomSheet } from '@/components/bottom-sheet';
 import { EmptyState } from '@/components/empty-state';
 import { FilterPills } from '@/components/filter-pills';
-import { TabScreen } from '@/components/tab-screen';
-import { BellButton } from '@/features/notifications/bell-button';
+import { Icon } from '@/components/icon';
+import { OptionChips } from '@/components/option-chips';
+import { RecordSkeleton } from '@/components/record-skeleton';
+import { RecoveryState } from '@/components/recovery-state';
 import { SearchBar } from '@/components/search-bar';
+import { TabScreen } from '@/components/tab-screen';
 import { useDebounced } from '@/components/use-debounced';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
-import { activeFilterCount, FilterSheet, NO_FILTERS } from '@/features/discovery/filter-sheet';
-import { MatchCard } from '@/features/needs/match-card';
 import { OwnerDiscoveryExplainerClip } from '@/features/dashboard/owner-explainer-clips';
-import { api, type Match, type Need } from '@/lib/api';
+import { activeFilterCount, FilterSheet, NO_FILTERS, type Filters } from '@/features/discovery/filter-sheet';
+import { ExpertResultCard } from '@/features/needs/match-card';
+import { BellButton } from '@/features/notifications/bell-button';
 import { t } from '@/i18n';
+import { api, classifyApiFailure, type ApiFailureKind, type Match, type Need } from '@/lib/api';
 
-// Owner expert discovery (PRD S5): search approved professionals, filter by expertise, industry,
-// fee and format, and rank them by how well they fit one of your needs.
+interface ExpertFilters {
+  details: Filters;
+  expertise: ExpertiseId | null;
+  needId: string | null;
+}
+
+const DEFAULT_FILTERS: ExpertFilters = { details: NO_FILTERS, expertise: null, needId: null };
+
 export default function OwnerDiscover() {
   const { colors, radius, space, type } = useTheme();
   const { token } = useSession();
-  const [query, setQuery] = useState('');
-  const [expertise, setExpertise] = useState<ExpertiseId | null>(null);
-  const [filters, setFilters] = useState(NO_FILTERS);
-  const [sheet, setSheet] = useState(false);
-  const [feedFailed, setFeedFailed] = useState(false);
-  const [feedReload, setFeedReload] = useState(0);
+  const router = useRouter();
   const { saved } = useLocalSearchParams<{ saved?: string }>();
-  const [onlySaved, setOnlySaved] = useState(saved === 'true');
-  useEffect(() => { if (saved === 'true') setOnlySaved(true); }, [saved]);
-  const [needs, setNeeds] = useState<Need[]>([]);
-  const [needsFailed, setNeedsFailed] = useState(false);
-  const [needsReload, setNeedsReload] = useState(0);
-  const [needId, setNeedId] = useState<string | null>(null);
-  const [results, setResults] = useState<Match[] | null>(null);
+  const onlySaved = saved === 'true';
+  const [query, setQuery] = useState('');
   const q = useDebounced(query.trim());
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [draft, setDraft] = useState<ExpertFilters | null>(null);
+  const [guide, setGuide] = useState(false);
+  const [needs, setNeeds] = useState<Need[]>([]);
+  const [needsFailure, setNeedsFailure] = useState<ApiFailureKind | null>(null);
+  const [needsReload, setNeedsReload] = useState(0);
+  const [results, setResults] = useState<Match[] | null>(null);
+  const [feedFailure, setFeedFailure] = useState<ApiFailureKind | null>(null);
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedReload, setFeedReload] = useState(0);
+  const currentSearch = useRef('');
 
-  // Reload the owner's open needs whenever the tab comes into view (they may have posted one).
-  useFocusEffect(
-    useCallback(() => {
-      setNeedsFailed(false);
-      if (token) api.getNeeds(token).then((r) => setNeeds(r.needs.filter((n) => n.status === 'open'))).catch(() => setNeedsFailed(true));
-    }, [token, needsReload]),
-  );
-
-  // Search again whenever the words, a filter or the chosen need changes.
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!token) return;
-    let stale = false;
-    setFeedFailed(false);
-    setResults(null);
-    api
-      .searchProfessionals(token, { q, expertise, needId, saved: onlySaved ? 'true' : null, ...filters })
-      .then((r) => !stale && setResults(r.professionals))
-      .catch(() => !stale && setFeedFailed(true));
-    return () => {
-      stale = true;
-    };
-  }, [token, q, expertise, needId, filters, needs.length, onlySaved, feedReload]);
+    let active = true;
+    api.getNeeds(token).then(({ needs: allNeeds }) => {
+      if (!active) return;
+      const open = allNeeds.filter((need) => need.status === 'open');
+      setNeeds(open);
+      setFilters((current) => current.needId && !open.some((need) => need.id === current.needId)
+        ? { ...current, needId: null } : current);
+      setNeedsFailure(null);
+    }).catch((error) => { if (active) setNeedsFailure(classifyApiFailure(error)); });
+    return () => { active = false; };
+  }, [token, needsReload]));
 
-  // A request needs a need: the one picked, else the one this person fits best, else the newest.
-  const fallbackNeed = needId ?? needs[0]?.id;
-  const filterCount = activeFilterCount(filters);
+  useFocusEffect(useCallback(() => {
+    if (!token) return;
+    let active = true;
+    const key = JSON.stringify([token, q, filters, onlySaved]);
+    if (key !== currentSearch.current) {
+      currentSearch.current = key;
+      setResults(null);
+      setFeedFailure(null);
+    }
+    setFeedLoading(true);
+    api.searchProfessionals(token, { q, expertise: filters.expertise, needId: filters.needId, saved: onlySaved ? 'true' : null, ...filters.details })
+      .then(({ professionals }) => {
+        if (!active) return;
+        setResults(professionals);
+        setFeedFailure(null);
+      })
+      .catch((error) => { if (active) setFeedFailure(classifyApiFailure(error)); })
+      .finally(() => { if (active) setFeedLoading(false); });
+    return () => { active = false; };
+  }, [token, q, filters, onlySaved, feedReload]));
+
+  const filterCount = activeFilterCount(filters.details) + Number(Boolean(filters.expertise)) + Number(Boolean(filters.needId));
+  const context = [needs.find((need) => need.id === filters.needId)?.title, filters.expertise && t(`expertise.${filters.expertise}`)].filter(Boolean).join(' · ');
+  const savedEmpty = onlySaved && !filterCount && !q;
+
+  function updateSaved(id: string, next: boolean) {
+    setResults((current) => current?.flatMap((match) => {
+      if (match.id !== id) return [match];
+      return onlySaved && !next ? [] : [{ ...match, saved: next }];
+    }) ?? null);
+  }
 
   return (
-    <TabScreen title={t('discover.title')} actions={<BellButton />}>
-      {needsFailed ? <View style={{ gap: space.sm }}><Text accessibilityRole="alert" style={[type.caption, { color: colors.danger }]}>{t('common.genericError')}</Text><Button variant="secondary" label={t('common.retry')} onPress={() => setNeedsReload((value) => value + 1)} /></View> : null}
-
-      <View style={{ gap: space.md }}>
-        <View style={{ flexDirection: 'row', gap: space.sm }}>
+    <TabScreen title={t('discover.title')} actions={
+      <>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('discover.explainerTitle')} onPress={() => setGuide(true)}
+          style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.72 : 1 })}>
+          <Icon name="help-circle-outline" size={21} color={colors.primary} />
+        </Pressable>
+        <BellButton />
+      </>
+    }>
+      <View style={{ gap: space.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
           <SearchBar value={query} onChangeText={setQuery} hint={t('discover.searchHint')} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: onlySaved }}
-            accessibilityLabel={t('saved.show')}
-            onPress={() => setOnlySaved((v) => !v)}
-            style={{ width: 48, height: 48, borderRadius: radius.md, borderWidth: 1.5, borderColor: onlySaved ? colors.primary : colors.border, backgroundColor: onlySaved ? colors.blueSoft : colors.surface, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Icon name="bookmark" size={22} color={onlySaved ? colors.primary : colors.muted} filled={onlySaved} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t('filter.button')}
-            onPress={() => setSheet(true)}
-            style={{ width: 48, height: 48, borderRadius: radius.md, borderWidth: 1.5, borderColor: filterCount ? colors.primary : colors.border, backgroundColor: filterCount ? colors.blueSoft : colors.surface, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Icon name="options-outline" size={22} color={colors.primary} />
-            {filterCount ? (
-              <View style={{ position: 'absolute', top: -6, right: -6, minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ color: colors.primaryText, fontSize: 12, fontFamily: 'DMSans_700Bold' }}>{filterCount}</Text>
-              </View>
-            ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel={filterCount ? t('discover.activeFilters', { count: filterCount }) : t('filter.button')}
+            onPress={() => setDraft(filters)}
+            style={({ pressed }) => ({ minWidth: 48, minHeight: 48, borderRadius: radius.md, borderWidth: 1,
+              borderColor: filterCount ? colors.primary : colors.border, backgroundColor: filterCount ? colors.blueSoft : colors.surface,
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.md, gap: space.xs, opacity: pressed ? 0.75 : 1 })}>
+            <Icon name="options-outline" size={20} color={colors.primary} />
+            {filterCount > 0 ? <Text style={[type.footnote, { color: colors.primary }]}>{filterCount}</Text> : null}
           </Pressable>
         </View>
-
-        <FilterPills
-          pills={[{ value: null, label: t('filter.allExpertise') }, ...EXPERTISE_IDS.map((id) => ({ value: id, label: t(`expertise.${id}`) }))]}
-          selected={expertise}
-          onSelect={setExpertise}
-        />
-        {needs.length > 0 ? (
-          <FilterPills
-            pills={[{ value: null, label: t('filter.allNeeds') }, ...needs.map((n) => ({ value: n.id, label: n.title }))]}
-            selected={needId}
-            onSelect={setNeedId}
-          />
+        <FilterPills pills={[{ value: 'all', label: t('inbox.all') }, { value: 'saved', label: t('discover.saved') }]}
+          selected={onlySaved ? 'saved' : 'all'} onSelect={(value) => {
+            if (value && (value === 'saved') !== onlySaved) router.setParams({ saved: value === 'saved' ? 'true' : 'false' });
+          }} compact />
+        {filterCount > 0 ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+            <Text numberOfLines={2} style={[type.caption, { flex: 1, color: colors.muted }]}>{context || t('discover.activeFilters', { count: filterCount })}</Text>
+            <Pressable accessibilityRole="button" onPress={() => setFilters(DEFAULT_FILTERS)}
+              style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm, opacity: pressed ? 0.72 : 1 })}>
+              <Text style={[type.caption, { color: colors.primary }]}>{t('filter.clear')}</Text>
+            </Pressable>
+          </View>
         ) : null}
       </View>
 
-      <OwnerDiscoveryExplainerClip />
-
-      {feedFailed ? <View style={{ gap: space.sm }}><Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text><Button label={t('common.retry')} onPress={() => setFeedReload((value) => value + 1)} /></View> : results === null ? <ActivityIndicator color={colors.primary} /> : null}
-
-      {results ? (
-        results.length > 0 ? (
-          <View style={{ gap: space.md }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text style={[type.caption, { color: colors.muted }]}>{results.length === 1 ? t('discover.countOne') : t('discover.count', { count: results.length })}</Text>
-              <Text style={[type.caption, { color: colors.muted, fontFamily: 'DMSans_500Medium' }]}>{t('discover.sorted')}</Text>
-            </View>
-            {results.map((match) => (
-              <MatchCard key={match.id} match={match} needId={match.needId ?? fallbackNeed} />
-            ))}
-          </View>
-        ) : (
-          <EmptyState icon={onlySaved ? 'bookmark' : 'search-outline'} title={onlySaved ? t('saved.emptyTitle') : t('discover.emptyTitle')} body={onlySaved ? t('saved.emptyBody') : t('discover.emptyBody')} />
-        )
+      {results === null && !feedFailure ? <RecordSkeleton /> : null}
+      {results && results.length > 0 ? (
+        <View style={{ gap: space.md }}>
+          <Text accessibilityRole="header" style={[type.caption, { color: colors.muted }]}>
+            {results.length === 1 ? t('discover.countOne') : t('discover.count', { count: results.length })}
+          </Text>
+          {results.map((match) => (
+            <ExpertResultCard key={match.id} match={match}
+              needId={filters.needId ?? match.needId ?? needs[0]?.id} onSaved={(next) => updateSaved(match.id, next)} />
+          ))}
+        </View>
       ) : null}
+      {results?.length === 0 && !feedFailure ? (
+        <EmptyState icon={savedEmpty ? 'bookmark' : 'search-outline'} title={t(savedEmpty ? 'saved.emptyTitle' : 'discover.emptyTitle')}
+          body={t(savedEmpty ? 'saved.emptyBody' : 'discover.emptyBody')} />
+      ) : null}
+      {feedFailure ? <RecoveryState kind={feedFailure} compact onRetry={() => setFeedReload((value) => value + 1)} retrying={feedLoading} /> : null}
 
-      <FilterSheet visible={sheet} onClose={() => setSheet(false)} filters={filters} onChange={setFilters} show={['industry', 'fee', 'format', 'availability']} />
+      <FilterSheet visible={draft !== null} onClose={() => setDraft(null)} filters={draft?.details ?? filters.details}
+        onChange={(details) => setDraft((current) => current && { ...current, details })}
+        onClear={() => setDraft(DEFAULT_FILTERS)} onApply={() => {
+          if (draft) setFilters(draft);
+          setDraft(null);
+        }} show={['industry', 'fee', 'format', 'availability']}>
+        {draft ? (
+          <>
+            {needsFailure ? <RecoveryState kind={needsFailure} compact onRetry={() => setNeedsReload((value) => value + 1)} /> : null}
+            {needs.length > 0 ? (
+              <View style={{ gap: space.sm }}>
+                <Text style={[type.caption, { color: colors.muted }]}>{t('filter.need')}</Text>
+                <OptionChips options={needs.map((need) => ({ value: need.id, label: need.title }))} selected={draft.needId ? [draft.needId] : []}
+                  onChange={([id]) => setDraft({ ...draft, needId: id === draft.needId ? null : id ?? null })} />
+              </View>
+            ) : null}
+            <View style={{ gap: space.sm }}>
+              <Text style={[type.caption, { color: colors.muted }]}>{t('filter.expertise')}</Text>
+              <OptionChips options={EXPERTISE_IDS.map((id) => ({ value: id, label: t(`expertise.${id}`) }))} selected={draft.expertise ? [draft.expertise] : []}
+                onChange={([id]) => setDraft({ ...draft, expertise: id === draft.expertise ? null : id ?? null })} />
+            </View>
+          </>
+        ) : null}
+      </FilterSheet>
+      <BottomSheet visible={guide} onClose={() => setGuide(false)} title={t('discover.explainerTitle')}>
+        {guide ? <OwnerDiscoveryExplainerClip showTitle={false} /> : null}
+      </BottomSheet>
     </TabScreen>
   );
 }

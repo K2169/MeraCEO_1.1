@@ -2,8 +2,8 @@ import { type Href, useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { ActivityIndicator, Animated, Text, View } from 'react-native';
 
-import { Button } from '@/components/button';
 import { Logo } from '@/components/logo';
+import { RecoveryState } from '@/components/recovery-state';
 import { useTheme } from '@/components/use-theme';
 import { nextRoute } from '@/features/auth/routing';
 import { progress } from '@/features/auth/progress-store';
@@ -15,7 +15,7 @@ import { api, ApiError } from '@/lib/api';
 export default function Splash() {
   const { colors, space, type } = useTheme();
   const router = useRouter();
-  const { loading, initializationFailed, retryInitialization, user, token, refresh } = useSession();
+  const { loading, initializationFailed, initializationFailureKind, retryInitialization, user, token, refresh } = useSession();
   const enter = useRef(new Animated.Value(0)).current;
 
   // Start the logo animation once when the splash appears.
@@ -72,12 +72,7 @@ export default function Splash() {
       <Text style={[type.display, { color: colors.text, textAlign: 'center' }]}>{t('app.name')}</Text>
       <Text style={[type.body, { color: colors.muted, textAlign: 'center', maxWidth: 320 }]}>{t('welcome.subtitle')}</Text>
       {initializationFailed ? (
-        <View style={{ gap: space.md, alignItems: 'center' }}>
-          <Text accessibilityRole="alert" style={[type.body, { color: colors.text, textAlign: 'center' }]}>
-            {t('splash.initializationFailed')}
-          </Text>
-          <Button label={t('common.retry')} onPress={() => void retryInitialization()} />
-        </View>
+        <RecoveryState kind={initializationFailureKind} scope="session" onRetry={() => void retryInitialization()} retrying={loading} />
       ) : (
         <ActivityIndicator color={colors.primary} style={{ marginTop: space.lg }} />
       )}

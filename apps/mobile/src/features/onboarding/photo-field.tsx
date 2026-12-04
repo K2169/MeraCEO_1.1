@@ -35,7 +35,7 @@ export function PhotoField({ name, uri, kind, onPicked }: { name: string; uri?: 
       <Avatar name={name} url={uri} size={64} icon={isLogo ? 'business' : 'person'} />
       <View style={{ flex: 1, gap: 2 }}>
         <Pressable accessibilityRole="button" onPress={choose} disabled={busy} hitSlop={8}>
-          <Text style={[type.caption, { color: colors.primary, fontSize: 16, fontFamily: 'DMSans_700Bold' }]}>
+          <Text style={[type.body, { color: colors.primary, fontFamily: 'DMSans_600SemiBold' }]}>
             {busy ? t('photo.uploading') : uri ? t(isLogo ? 'photo.changeLogo' : 'photo.change') : t(isLogo ? 'photo.addLogo' : 'photo.add')}
           </Text>
         </Pressable>

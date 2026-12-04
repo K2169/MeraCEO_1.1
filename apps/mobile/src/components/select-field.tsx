@@ -8,7 +8,7 @@ import { useTheme } from './use-theme';
 
 // One row in the picker list. The label colour and the tick fade when the row becomes selected.
 function PickerRow({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const { colors, space } = useTheme();
+  const { colors, space, type } = useTheme();
   const fade = useSelectFade(selected);
   const textColor = fade.interpolate({ inputRange: [0, 1], outputRange: [colors.text, colors.primary] });
   return (
@@ -18,7 +18,7 @@ function PickerRow({ label, selected, onPress }: { label: string; selected: bool
       onPress={onPress}
       style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: space.md + 2 }}
     >
-      <Animated.Text style={{ fontSize: 16, fontFamily: selected ? 'DMSans_700Bold' : 'DMSans_500Medium', color: textColor }}>{label}</Animated.Text>
+      <Animated.Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontFamily: selected ? 'DMSans_600SemiBold' : 'DMSans_500Medium', color: textColor }}>{label}</Animated.Text>
       <Animated.View style={{ opacity: fade }}>
         <Icon name="checkmark" size={22} color={colors.primary} />
       </Animated.View>
@@ -82,7 +82,7 @@ export function SelectField<T extends string>({
           minHeight: 52,
           paddingHorizontal: space.lg,
           borderRadius: radius.md,
-          borderWidth: 1.5,
+          borderWidth: 1,
           borderColor: error ? colors.danger : colors.border,
           backgroundColor: colors.surface,
         }}
@@ -101,7 +101,7 @@ export function SelectField<T extends string>({
             onChangeText={setQuery}
             autoCorrect={false}
             style={{
-              fontSize: 16,
+              fontSize: type.body.fontSize,
               fontFamily: type.body.fontFamily,
               color: colors.text,
               backgroundColor: colors.background,

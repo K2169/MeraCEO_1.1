@@ -10,6 +10,7 @@ import { InMemoryProfileRepository } from '../src/profiles/repository.js';
 import { InMemoryNotificationRepository } from '../src/notifications/repository.js';
 import { InMemorySavedRepository } from '../src/saved/repository.js';
 import { InMemoryInterestRepository } from '../src/opportunity-interest/repository.js';
+import { InMemoryRatingRepository } from '../src/ratings/repository.js';
 import { InMemoryOpportunityShortlistRepository } from '../src/opportunity-shortlist/repository.js';
 import { InMemoryRequestRepository } from '../src/requests/repository.js';
 import { InMemoryGrievanceRepository } from '../src/grievances/repository.js';
@@ -107,6 +108,7 @@ function makeApp(options: { demoLoginsEnabled?: boolean; testPayments?: boolean 
       requests,
       opportunityShortlist,
       interests: new InMemoryInterestRepository(),
+      ratings: new InMemoryRatingRepository(),
       messages,
       notifications,
       saved,
@@ -940,6 +942,41 @@ describe('API routes', () => {
     expect(consultations.json().requests).toEqual([]);
     const notifications = await ctx.app.inject({ method: 'GET', url: '/me/notifications', headers: bearer(owner.token) });
     expect(notifications.json().notifications.filter((row: { type: string }) => row.type === 'interest_received')).toHaveLength(1);
+  });
+
+  it('limits consultation ratings and contact email to the eligible participants', async () => {
+    const { pro, owner, needId } = await requestSetup();
+    const outsider = await makeUser('feedback-outsider', 'professional');
+    const creation = await ctx.app.inject({
+      method: 'POST', url: '/me/requests', headers: bearer(owner.token),
+      payload: { needId, professionalId: pro.id, startsAt: requestSlot() },
+    });
+    expect(creation.statusCode).toBe(201);
+    const id = creation.json().id;
+    const email = (token: string) => ctx.app.inject({ method: 'GET', url: `/me/requests/${id}/contact-email`, headers: bearer(token) });
+    const rate = (token: string, stars: number) => ctx.app.inject({
+      method: 'POST', url: `/me/requests/${id}/rating`, headers: bearer(token), payload: { stars },
+    });
+    expect((await email(owner.token)).statusCode).toBe(409);
+    expect((await rate(owner.token, 5)).statusCode).toBe(409);
+    expect((await rate(outsider.token, 5)).statusCode).toBe(404);
+    await ctx.requests.setStatus(id, 'accepted');
+    expect((await email(owner.token)).statusCode).toBe(403);
+    await ctx.app.inject({
+      method: 'POST', url: '/me/consents', headers: bearer(pro.token),
+      payload: { consents: [{ type: 'terms', granted: true }, { type: 'contact_sharing', granted: true }] },
+    });
+    expect((await email(owner.token)).json()).toMatchObject({ email: expect.stringContaining('@') });
+    expect((await email(outsider.token)).statusCode).toBe(404);
+    await ctx.app.inject({
+      method: 'POST', url: '/me/consents', headers: bearer(pro.token),
+      payload: { consents: [{ type: 'contact_sharing', granted: false }] },
+    });
+    expect((await email(owner.token)).statusCode).toBe(403);
+    await ctx.requests.setStatus(id, 'completed');
+    expect((await rate(owner.token, 5)).json().rating.stars).toBe(5);
+    expect((await rate(owner.token, 1)).json().rating.stars).toBe(5);
+    expect((await rate(pro.token, 4)).json().rating.stars).toBe(4);
   });
 
   it('owners can retrieve, update, and close only their own open needs', async () => {

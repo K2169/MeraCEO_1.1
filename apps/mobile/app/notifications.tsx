@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
-import { type Href, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
 
-import { Button } from '@/components/button';
-import { Icon } from '@/components/icon';
 import { EmptyState } from '@/components/empty-state';
+import { FilterPills } from '@/components/filter-pills';
+import { Icon } from '@/components/icon';
+import { RecordSkeleton } from '@/components/record-skeleton';
+import { RecoveryState } from '@/components/recovery-state';
 import { TabScreen } from '@/components/tab-screen';
 import { useTheme } from '@/components/use-theme';
 import { useSession } from '@/features/auth/session-provider';
-import { setUnread } from '@/features/notifications/unread-store';
-import { api, type AppNotification } from '@/lib/api';
+import { notificationPresentation } from '@/features/notifications/notification-presentation';
+import { setUnread, useUnread } from '@/features/notifications/unread-store';
 import { t } from '@/i18n';
+import { api, classifyApiFailure, type ApiFailureKind, type AppNotification } from '@/lib/api';
 
-// How long ago something happened, in a few friendly words.
 function ago(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   if (minutes < 1) return t('time.now');
@@ -21,84 +23,93 @@ function ago(iso: string): string {
   return t('time.days', { n: Math.round(minutes / 1440) });
 }
 
-const ICONS = {
-  request_received: 'mail-unread-outline',
-  request_accepted: 'checkmark-circle-outline',
-  request_declined: 'close-circle-outline',
-  request_cancelled: 'remove-circle-outline',
-  consultation_scheduled: 'calendar-outline',
-  consultation_completed: 'ribbon-outline',
-  payment_confirmed: 'checkmark-circle-outline',
-  message_received: 'mail-unread-outline',
-} as const;
-
-// The notification list. Opening it marks everything as read, but the dots stay for this visit so the
-// person can see which ones were new.
 export default function Notifications() {
   const { colors, radius, space, type } = useTheme();
   const { token, user } = useSession();
   const router = useRouter();
+  const unread = useUnread();
   const [items, setItems] = useState<AppNotification[] | null>(null);
-
-  const [failed, setFailed] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const [failure, setFailure] = useState<ApiFailureKind | null>(null);
+  const [actionFailed, setActionFailed] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [marking, setMarking] = useState(false);
 
-  // Fetch failure and read acknowledgement failure have different recovery paths.
   const reload = useCallback(async () => {
     if (!token) return;
-    setFailed(false);
     setLoading(true);
     try {
       const result = await api.getNotifications(token);
       setItems(result.notifications);
-      if (result.unread > 0) {
-        try {
-          await api.markNotificationsRead(token);
-          setUnread(0);
-        } catch { setFailed(true); }
-      }
-    } catch { setFailed(true); }
+      setUnread(result.unread);
+      setFailure(null);
+    } catch (error) { setFailure(classifyApiFailure(error)); }
     finally { setLoading(false); }
   }, [token]);
-  useEffect(() => { void Promise.resolve().then(reload); }, [reload]);
+  useFocusEffect(useCallback(() => { void reload(); }, [reload, unread]));
 
+  async function markAll() {
+    if (!token || marking) return;
+    setMarking(true);
+    setActionFailed(false);
+    try {
+      const result = await api.markNotificationsRead(token);
+      setUnread(result.unread);
+      await reload();
+    } catch { setActionFailed(true); }
+    finally { setMarking(false); }
+  }
+
+  const visible = items?.filter((item) => filter !== 'unread' || !item.readAt);
   return (
-    <TabScreen title={t('notif.title')} back>
-      {failed ? <View style={{ gap: space.md }}><Text accessibilityRole="alert" style={[type.body, { color: colors.danger }]}>{t('common.genericError')}</Text><Button label={t('common.retry')} onPress={() => void reload()} disabled={loading} /></View> : null}
-      {items === null && loading ? (
-        <ActivityIndicator color={colors.primary} />
-      ) : items === null ? null : items.length === 0 && !failed ? (
+    <TabScreen title={t('notif.title')} back actions={unread ? (
+      <Pressable accessibilityRole="button" accessibilityLabel={t('notif.markAll')} onPress={() => void markAll()}
+        disabled={marking} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="checkmark-circle-outline" size={23} color={colors.primary} />
+      </Pressable>
+    ) : undefined}>
+      <FilterPills pills={[{ value: 'all', label: t('inbox.all') }, { value: 'unread', label: t('inbox.unread', { count: unread }) }]}
+        selected={filter} onSelect={(next) => { if (next) setFilter(next); }} />
+      {failure ? <RecoveryState kind={failure} compact onRetry={() => void reload()} retrying={loading} /> : null}
+      {actionFailed ? <Text accessibilityRole="alert" style={[type.footnote, { color: colors.danger }]}>{t('common.genericError')}</Text> : null}
+      {!visible && !failure ? <RecordSkeleton /> : null}
+      {visible?.length === 0 && !failure ? (
         <EmptyState icon="notifications-outline" title={t('notif.emptyTitle')} body={t('notif.emptyBody')} />
-      ) : (
-        <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
-          {items.map((n, index) => {
-            const unreadNow = n.readAt === null;
-            const kind = n.type.replace('request_', '').replace('consultation_', '') as 'received' | 'accepted' | 'declined' | 'cancelled' | 'scheduled' | 'completed';
-            const message = t(`notif.${kind}`, { actor: n.actorName });
-            const about = n.needTitle ? t('notif.about', { need: n.needTitle }) : '';
-            const destination = n.type === 'message_received'
-              ? `/messages/${n.requestId}`
-              : `/dashboard/${user?.role === 'professional' ? 'professional' : 'owner'}/${['request_accepted', 'consultation_scheduled', 'consultation_completed', 'payment_confirmed'].includes(n.type) ? 'consultations' : 'requests'}?requestId=${encodeURIComponent(n.requestId)}`;
-            return (
-              <Pressable
-                key={n.id}
-                accessibilityRole="button"
-                accessibilityLabel={[message, about, ago(n.createdAt)].filter(Boolean).join('. ')}
-                onPress={() => router.push(destination as Href)}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, minHeight: 64, backgroundColor: unreadNow ? colors.blueSoft : colors.surface, borderBottomWidth: index === items.length - 1 ? 0 : 1, borderBottomColor: colors.border, opacity: pressed ? 0.72 : 1 })}
-              >
-                <Icon name={ICONS[n.type]} size={20} color={n.type === 'request_declined' ? colors.danger : colors.primary} />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[type.body, { color: colors.text, fontFamily: unreadNow ? 'DMSans_700Bold' : 'DMSans_500Medium' }]}>{message}</Text>
-                  {about ? <Text style={[type.caption, { color: colors.muted, fontFamily: 'DMSans_400Regular' }]}>{about}</Text> : null}
-                  <Text style={[type.caption, { color: colors.muted, fontFamily: 'DMSans_500Medium' }]}>{ago(n.createdAt)}</Text>
-                </View>
-                {unreadNow ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary, marginTop: 6 }} /> : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
+      ) : null}
+      {visible?.map((item, index) => {
+        const isNew = !item.readAt;
+        const notification = notificationPresentation(item, user?.role ?? 'owner');
+        const date = new Date(item.createdAt).toDateString();
+        const firstInGroup = !index || date !== new Date(visible[index - 1]!.createdAt).toDateString();
+        return (
+          <View key={item.id} style={{ gap: space.sm }}>
+            {firstInGroup ? <Text style={[type.caption, { color: colors.muted }]}>
+              {date === new Date().toDateString() ? t('inbox.today') : new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(new Date(item.createdAt))}
+            </Text> : null}
+            <Pressable accessibilityRole="button" accessibilityLabel={[notification.title, notification.detail, ago(item.createdAt)].filter(Boolean).join('. ')}
+              onPress={() => {
+                if (token && isNew) void api.markNotificationRead(token, item.id).then((result) => setUnread(result.unread)).catch(() => undefined);
+                router.push(notification.href);
+              }}
+              style={({ pressed }) => ({
+                borderRadius: radius.md, minHeight: 68, padding: space.md, flexDirection: 'row', gap: space.md, alignItems: 'center',
+                backgroundColor: isNew ? colors.blueSoft : colors.surface, opacity: pressed ? 0.72 : 1,
+              })}>
+              <View style={{ width: 36, height: 36, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: isNew ? colors.surface : colors.blueSoft }}>
+                <Icon name={notification.icon} size={19} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1, gap: space.xs }}>
+                <Text style={[type.heading, { color: colors.text }]}>{notification.title}</Text>
+                {notification.detail ? <Text numberOfLines={2} style={[type.footnote, { color: colors.muted }]}>{notification.detail}</Text> : null}
+              </View>
+              <View style={{ alignItems: 'flex-end', gap: space.sm }}>
+                <Text style={[type.footnote, { color: colors.muted }]}>{ago(item.createdAt)}</Text>
+                {isNew ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary }} /> : null}
+              </View>
+            </Pressable>
+          </View>
+        );
+      })}
     </TabScreen>
   );
 }
